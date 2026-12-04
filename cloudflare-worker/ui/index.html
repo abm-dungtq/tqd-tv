@@ -773,6 +773,63 @@
   </div>
 </div>
 
+<!-- MODAL: RESOLVE CHILD REQUEST -->
+<div id="resolveReqModal" class="modal-backdrop" onclick="if(event.target===this)closeResolveReqModal()">
+  <div class="modal-box">
+    <div class="sec-title">
+      <span id="resReqModalTitle">✅ Xác Nhận Duyệt Yêu Cầu</span>
+      <button type="button" class="btn sm danger" onclick="closeResolveReqModal()">✕</button>
+    </div>
+    <div id="resReqChildRow" class="profile-card-row" style="margin-bottom:10px">
+      <div id="resReqAvatar" class="avatar-circle md">🧒</div>
+      <div style="flex:1;min-width:0">
+        <div id="resReqChildName" style="font-weight:800;font-size:14.5px">Thiết bị</div>
+        <div id="resReqOriginalText" class="muted" style="line-height:1.4">Con đang xin...</div>
+      </div>
+    </div>
+    <input id="resReqId" type="hidden" value="">
+    <input id="resReqAction" type="hidden" value="approve">
+    <input id="resReqChildLabel" type="hidden" value="">
+
+    <div id="resReqApproveBox" class="field">
+      <label for="resReqMinutes">Chọn số phút Bố/Mẹ muốn cấp:</label>
+      <div class="dur-chips" id="resReqDurChips">
+        <button type="button" class="dur-chip" data-mins="5" onclick="setResolveReqMinutes(5)">+5p</button>
+        <button type="button" class="dur-chip" data-mins="10" onclick="setResolveReqMinutes(10)">+10p</button>
+        <button type="button" class="dur-chip" data-mins="15" onclick="setResolveReqMinutes(15)">+15p</button>
+        <button type="button" class="dur-chip" data-mins="30" onclick="setResolveReqMinutes(30)">+30p</button>
+        <button type="button" class="dur-chip" data-mins="45" onclick="setResolveReqMinutes(45)">+45p</button>
+        <button type="button" class="dur-chip" data-mins="60" onclick="setResolveReqMinutes(60)">+60p</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="resReqMinutes" class="inp" type="number" min="5" max="180" value="15" oninput="updateResolveReqPreview()">
+        <button type="button" class="btn ghost sm" style="white-space:nowrap" onclick="resetResolveReqToRequested()">Đúng mức con xin</button>
+      </div>
+    </div>
+
+    <div id="resReqRejectChips" class="field hidden">
+      <label>Chọn nhanh lý do từ chối:</label>
+      <div class="dur-chips">
+        <button type="button" class="dur-chip" onclick="setResolveReqNote('Hết giờ rồi, nghỉ mắt nhé con')">Hết giờ rồi, nghỉ mắt nhé con</button>
+        <button type="button" class="dur-chip" onclick="setResolveReqNote('Làm xong bài tập rồi bố mẹ mở nhé')">Làm xong bài tập rồi bố mẹ mở nhé</button>
+        <button type="button" class="dur-chip" onclick="setResolveReqNote('Đến giờ đi ngủ rồi con')">Đến giờ đi ngủ rồi con</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="resReqNote">Lời nhắn gửi sang màn hình của con</label>
+      <input id="resReqNote" class="inp" type="text" maxlength="200" placeholder="Lời nhắn gửi sang màn hình của con (tùy chọn)...">
+    </div>
+
+    <div id="resReqPreviewBox" class="req-summary-box" style="margin-bottom:12px"></div>
+
+    <div class="grid-2">
+      <button id="resReqSubmitBtn" type="button" class="btn ok" onclick="confirmResolveRequest()">✅ Xác nhận duyệt</button>
+      <button type="button" class="btn ghost" onclick="closeResolveReqModal()">Hủy</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 <!-- INLINE_SCRIPT -->
 </body>

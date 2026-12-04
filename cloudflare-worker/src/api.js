@@ -1318,8 +1318,9 @@ export default {
           const ownerRow = await db.prepare("SELECT telegram_bot_token, telegram_chat_id FROM users WHERE id = ?1").bind(dev.owner_user_id).first();
           let telegramSent = false;
           if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
+            const devTitle = dev.child_name ? `${dev.child_name} (${dev.device_name})` : dev.device_name;
             const msg = [
-              `🔔 <b>Yêu cầu mới từ ${dev.device_name}</b>`,
+              `🔔 <b>Yêu cầu mới từ ${devTitle}</b>`,
               `• Loại: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
               appLabel ? `• Ứng dụng: ${appLabel}` : "",
               `• Lý do: ${reason}`,
@@ -1343,6 +1344,7 @@ export default {
           if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
           const { results } = await db.prepare(
             `SELECT r.id, r.device_id AS deviceId, d.device_name AS deviceName, d.device_type AS deviceType,
+                    d.child_name AS childName, d.child_avatar AS childAvatar,
                     r.request_type AS requestType, r.package_name AS packageName, r.app_label AS appLabel,
                     r.requested_minutes AS requestedMinutes, r.reason, r.status,
                     r.granted_minutes AS grantedMinutes, r.parent_note AS parentNote,
@@ -1367,15 +1369,30 @@ export default {
           const body = await request.json();
           const reqId = parseInt(body.requestId || "0", 10);
           const action = body.action === "reject" ? "rejected" : "approved";
-          const grantedMinutes = action === "approved" ? Math.max(0, Math.min(360, parseInt(body.grantedMinutes ?? "15", 10) || 0)) : 0;
           const parentNote = String(body.parentNote || "").trim().slice(0, 200);
 
           const reqRow = await db.prepare("SELECT * FROM access_requests WHERE id = ?1 AND owner_user_id = ?2").bind(reqId, sess.row.id).first();
           if (!reqRow) return jsonResp({ ok: false, error: "request_not_found" }, 404);
+          if (reqRow.status !== "pending") {
+            return jsonResp({ ok: false, error: "Yêu cầu này đã được xử lý trước đó!" }, 409);
+          }
 
-          await db.prepare(
-            "UPDATE access_requests SET status = ?1, granted_minutes = ?2, parent_note = ?3, resolved_at = ?4 WHERE id = ?5"
+          let grantedMinutes = 0;
+          if (action === "approved") {
+            const rawMin = body.grantedMinutes;
+            const hasExplicitMin = rawMin !== undefined && rawMin !== null && String(rawMin).trim() !== "";
+            const fallbackMin = Number(reqRow.requested_minutes || 15);
+            const parsedMin = hasExplicitMin ? parseInt(String(rawMin), 10) : fallbackMin;
+            const cleanMin = Number.isNaN(parsedMin) ? fallbackMin : parsedMin;
+            grantedMinutes = Math.max(0, Math.min(360, cleanMin));
+          }
+
+          const upd = await db.prepare(
+            "UPDATE access_requests SET status = ?1, granted_minutes = ?2, parent_note = ?3, resolved_at = ?4 WHERE id = ?5 AND status = 'pending'"
           ).bind(action, grantedMinutes, parentNote, now, reqId).run();
+          if (!upd.meta || Number(upd.meta.changes || 0) !== 1) {
+            return jsonResp({ ok: false, error: "Yêu cầu này đã được xử lý trước đó!" }, 409);
+          }
 
           if (action === "approved") {
             if (grantedMinutes > 0) {

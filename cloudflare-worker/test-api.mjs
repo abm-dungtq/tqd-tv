@@ -257,6 +257,8 @@ async function runTests() {
     const listReq = await req("/api/requests", { token: parentToken });
     assert.equal(listReq.status, 200);
     assert.equal(listReq.body.requests[0].status, "pending");
+    assert.equal(listReq.body.requests[0].requestedMinutes, 15);
+    assert.ok("childName" in listReq.body.requests[0]);
 
     const resolveRes = await req("/api/requests/resolve", {
       method: "POST",
@@ -264,15 +266,45 @@ async function runTests() {
       body: { requestId: reqId, action: "approve", grantedMinutes: 15, parentNote: "Học ngoan nhé!" }
     });
     assert.equal(resolveRes.status, 200);
+    assert.equal(resolveRes.body.grantedMinutes, 15);
+
+    // Re-resolving the same request must return 409 (prevent double grant)
+    const dupResolve = await req("/api/requests/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { requestId: reqId, action: "approve", grantedMinutes: 15 }
+    });
+    assert.equal(dupResolve.status, 409);
+
+    // Omitting grantedMinutes should default to reqRow.requested_minutes (25), never 60 or hardcoded 15
+    const childReq2 = await req("/api/device/request-access", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        requestType: "more_time",
+        requestedMinutes: 25,
+        reason: "Con xin 25 phút ôn toán"
+      }
+    });
+    assert.equal(childReq2.status, 200);
+    const resolveDefault = await req("/api/requests/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { requestId: childReq2.body.requestId, action: "approve" }
+    });
+    assert.equal(resolveDefault.status, 200);
+    assert.equal(resolveDefault.body.grantedMinutes, 25);
 
     const sync2 = await req("/api/device/sync", {
       method: "POST",
       body: { deviceId: "phone_test01", deviceToken: devToken, batteryLevel: 83 }
     });
     assert.equal(sync2.status, 200);
-    const grantCmd = sync2.body.commands.find(c => c.commandType === "grant_time");
-    assert.ok(grantCmd);
-    assert.equal(grantCmd.payload.minutes, 15);
+    const grantCmds = sync2.body.commands.filter(c => c.commandType === "grant_time");
+    assert.equal(grantCmds.length, 2);
+    assert.equal(grantCmds[0].payload.minutes, 15);
+    assert.equal(grantCmds[1].payload.minutes, 25);
     assert.equal(sync2.body.latestRequest.status, "approved");
 
     // Confirm delivered commands aren't re-delivered

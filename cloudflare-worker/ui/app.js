@@ -826,41 +826,69 @@ async function refreshRequests() {
 
   listEl.innerHTML = "";
   pending.forEach(r => {
+    const reqMin = Math.max(5, Number(r.requestedMinutes || 15));
+    const childLabel = r.childName ? (r.childName + " (" + (r.deviceName || r.deviceId) + ")") : (r.deviceName || r.deviceId);
+    const devMatch = userDevices.find(d => d.deviceId === r.deviceId);
+
     const item = document.createElement("div");
     item.className = "req-item";
+
     const head = document.createElement("div");
-    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px";
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px";
+    const whoWrap = document.createElement("div");
+    whoWrap.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0";
+    const av = document.createElement("div");
+    av.className = "avatar-circle sm";
+    renderAvatarEl(av, r.childAvatar, "🧒");
     const title = document.createElement("b");
     title.style.color = "#fef08a";
-    title.textContent = (r.deviceName || r.deviceId) + " • Xin +" + r.requestedMinutes + " phút";
+    title.textContent = childLabel;
+    whoWrap.appendChild(av);
+    whoWrap.appendChild(title);
+
     const tm = document.createElement("span");
     tm.className = "muted";
     tm.textContent = fmtTimeAgo(r.createdAt);
-    head.appendChild(title);
+    head.appendChild(whoWrap);
     head.appendChild(tm);
 
-    const reason = document.createElement("div");
-    reason.style.fontSize = "12.5px";
-    reason.textContent = (r.appLabel ? ("App: " + r.appLabel + " — ") : "") + (r.reason || "Xin bố mẹ mở khóa");
+    const sumBox = document.createElement("div");
+    sumBox.className = "req-summary-box";
+    const askLine = document.createElement("div");
+    askLine.style.fontWeight = "800";
+    askLine.textContent = (r.requestType === "unlock" ? "🔓 Con xin mở khóa: +" : "🙋 Con xin thêm: +") + reqMin + " phút";
+    const reasonLine = document.createElement("div");
+    reasonLine.style.fontSize = "12.5px";
+    reasonLine.textContent = (r.appLabel ? ("Ứng dụng: " + r.appLabel + " — ") : "Lý do: ") + (r.reason || "Xin bố mẹ mở khóa");
+    sumBox.appendChild(askLine);
+    sumBox.appendChild(reasonLine);
+    if (devMatch) {
+      const rtMatch = devMatch.runtime || {};
+      const limitMatch = Number(devMatch.dailyLimitMin || 120) + Number(rtMatch.bonusTodayMin || 0);
+      const usageLine = document.createElement("div");
+      usageLine.className = "muted";
+      usageLine.style.marginTop = "2px";
+      usageLine.textContent = "Đã dùng hôm nay: " + Number(devMatch.usedTodayMin || 0) + " / " + limitMatch + " phút";
+      sumBox.appendChild(usageLine);
+    }
 
     const btns = document.createElement("div");
-    btns.className = "grid-4";
+    btns.className = "grid-3";
     [
-      ["+15p", "approve", 15, "btn ok sm"],
-      ["+30p", "approve", 30, "btn primary sm"],
-      ["Mở khóa", "approve", 60, "btn ghost sm"],
-      ["Từ chối", "reject", 0, "btn danger sm"]
-    ].forEach(([lbl, act, mins, cls]) => {
+      ["✅ Duyệt +" + reqMin + "p", "approve", reqMin, false, "btn ok sm"],
+      ["⏱️ Đổi phút", "approve", reqMin, true, "btn primary sm"],
+      ["❌ Từ chối", "reject", 0, false, "btn danger sm"]
+    ].forEach(([lbl, mode, mins, focusCustom, cls]) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = cls;
       b.textContent = lbl;
-      b.onclick = () => resolveRequest(r.id, act, mins);
+      b.onclick = () => openResolveReqModal(r, mode, mins, focusCustom);
       btns.appendChild(b);
     });
 
     item.appendChild(head);
-    item.appendChild(reason);
+    item.appendChild(sumBox);
     item.appendChild(btns);
     listEl.appendChild(item);
   });
@@ -877,16 +905,18 @@ async function refreshRequests() {
         const left = document.createElement("div");
         const t = document.createElement("div");
         t.style.fontWeight = "700";
-        t.textContent = (r.deviceName || "Thiết bị") + " — " + (r.reason || r.requestType);
+        const label = r.childName ? (r.childName + " (" + (r.deviceName || "Thiết bị") + ")") : (r.deviceName || "Thiết bị");
+        const reqMin = Math.max(5, Number(r.requestedMinutes || 15));
+        t.textContent = label + " (xin +" + reqMin + "p) — " + (r.reason || r.requestType);
         const s = document.createElement("div");
         s.className = "muted";
-        s.textContent = fmtDateTime(r.createdAt);
+        s.textContent = fmtDateTime(r.createdAt) + (r.parentNote ? (" • Lời nhắn: " + r.parentNote) : "");
         left.appendChild(t);
         left.appendChild(s);
 
         const st = document.createElement("span");
         st.className = "pill " + (r.status === "approved" ? "ok" : (r.status === "rejected" ? "danger" : "warn"));
-        st.textContent = r.status === "approved" ? ("✅ Đã duyệt +" + r.grantedMinutes + "p") : (r.status === "rejected" ? "❌ Từ chối" : "⏳ Chờ duyệt");
+        st.textContent = r.status === "approved" ? ("✅ Duyệt +" + r.grantedMinutes + "p") : (r.status === "rejected" ? "❌ Từ chối" : "⏳ Chờ duyệt");
         row.appendChild(left);
         row.appendChild(st);
         hist.appendChild(row);
@@ -895,19 +925,137 @@ async function refreshRequests() {
   }
 }
 
-async function resolveRequest(requestId, action, grantedMinutes) {
+let activeResolveReq = null;
+
+function openResolveReqModal(reqObj, mode, initialMins, focusCustom) {
+  activeResolveReq = reqObj;
+  const reqMin = Math.max(5, Number((reqObj && reqObj.requestedMinutes) || 15));
+  const childLabel = reqObj
+    ? (reqObj.childName ? (reqObj.childName + " (" + (reqObj.deviceName || reqObj.deviceId) + ")") : (reqObj.deviceName || reqObj.deviceId))
+    : "Con";
+  const act = mode === "reject" ? "reject" : "approve";
+
+  document.getElementById("resReqId").value = reqObj ? String(reqObj.id) : "";
+  document.getElementById("resReqAction").value = act;
+  document.getElementById("resReqChildLabel").value = childLabel;
+  document.getElementById("resReqModalTitle").textContent = act === "approve"
+    ? "✅ Xác Nhận Duyệt Yêu Cầu"
+    : "❌ Xác Nhận Từ Chối Yêu Cầu";
+
+  renderAvatarEl(document.getElementById("resReqAvatar"), reqObj ? reqObj.childAvatar : "", "🧒");
+  document.getElementById("resReqChildName").textContent = childLabel;
+  const appText = reqObj && reqObj.appLabel ? (" • App: " + reqObj.appLabel) : "";
+  const reasonText = reqObj && reqObj.reason ? reqObj.reason : "Xin bố mẹ mở khóa";
+  document.getElementById("resReqOriginalText").textContent = "Con đang xin: +" + reqMin + " phút" + appText + " — " + reasonText;
+
+  document.getElementById("resReqApproveBox").classList.toggle("hidden", act !== "approve");
+  document.getElementById("resReqRejectChips").classList.toggle("hidden", act !== "reject");
+  document.getElementById("resReqMinutes").value = String(initialMins || reqMin);
+  document.getElementById("resReqNote").value = "";
+
+  updateResolveReqPreview();
+  document.getElementById("resolveReqModal").classList.add("open");
+  if (focusCustom && act === "approve") {
+    const inp = document.getElementById("resReqMinutes");
+    if (inp) { inp.focus(); inp.select(); }
+  }
+}
+
+function closeResolveReqModal() {
+  activeResolveReq = null;
+  document.getElementById("resolveReqModal").classList.remove("open");
+}
+
+function setResolveReqMinutes(m) {
+  const inp = document.getElementById("resReqMinutes");
+  if (inp) inp.value = String(m);
+  updateResolveReqPreview();
+}
+
+function resetResolveReqToRequested() {
+  const reqMin = Math.max(5, Number((activeResolveReq && activeResolveReq.requestedMinutes) || 15));
+  setResolveReqMinutes(reqMin);
+}
+
+function setResolveReqNote(txt) {
+  const inp = document.getElementById("resReqNote");
+  if (inp) inp.value = txt;
+}
+
+function updateResolveReqPreview() {
+  const act = document.getElementById("resReqAction").value;
+  const childLabel = document.getElementById("resReqChildLabel").value || "con";
+  const box = document.getElementById("resReqPreviewBox");
+  const btn = document.getElementById("resReqSubmitBtn");
+
+  if (act === "reject") {
+    box.className = "req-summary-box reject";
+    box.textContent = "👉 Xác nhận: Từ chối yêu cầu của " + childLabel + " (máy vẫn khóa và hiển thị lời nhắn của Bố/Mẹ).";
+    btn.className = "btn danger-solid";
+    btn.textContent = "❌ Xác nhận từ chối";
+    return;
+  }
+
+  let mins = parseInt(document.getElementById("resReqMinutes").value || "15", 10);
+  if (Number.isNaN(mins)) mins = 15;
+  const chips = document.querySelectorAll("#resReqDurChips .dur-chip");
+  chips.forEach(ch => {
+    const val = parseInt(ch.getAttribute("data-mins") || "0", 10);
+    ch.classList.toggle("active", val === mins);
+  });
+
+  box.className = "req-summary-box";
+  if (mins < 5 || mins > 180) {
+    box.textContent = "⚠️ Vui lòng nhập số phút từ 5 đến 180 phút.";
+  } else {
+    box.textContent = "👉 Xác nhận: Mở khóa máy của " + childLabel + " và cộng đúng +" + mins + " phút sử dụng.";
+  }
+  btn.className = "btn ok";
+  btn.textContent = "✅ Xác nhận duyệt (+" + Math.max(5, Math.min(180, mins)) + " phút)";
+}
+
+async function confirmResolveRequest() {
+  const reqId = parseInt(document.getElementById("resReqId").value || "0", 10);
+  const act = document.getElementById("resReqAction").value === "reject" ? "reject" : "approve";
+  const childLabel = document.getElementById("resReqChildLabel").value || "con";
+  const note = (document.getElementById("resReqNote").value || "").trim();
+  let mins = 0;
+  if (act === "approve") {
+    mins = parseInt(document.getElementById("resReqMinutes").value || "15", 10);
+    if (Number.isNaN(mins) || mins < 5 || mins > 180) {
+      showToast("⚠️ Số phút cấp thêm phải từ 5 đến 180 phút!");
+      return;
+    }
+  }
+
+  const btn = document.getElementById("resReqSubmitBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const ok = await resolveRequest(reqId, act, mins, note, childLabel);
+    if (ok) closeResolveReqModal();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function resolveRequest(requestId, action, grantedMinutes, parentNote, childLabel) {
   hap(20);
   const { data } = await apiFetch("/api/requests/resolve", {
     method: "POST",
-    body: { requestId, action, grantedMinutes }
+    body: { requestId, action, grantedMinutes, parentNote: parentNote || "" }
   });
   if (!data || !data.ok) {
     showToast("⚠️ " + (data && data.error ? data.error : "Lỗi xử lý yêu cầu"));
     if (data && data.code === "subscription_expired") switchMainTab("account");
-    return;
+    return false;
   }
-  showToast(action === "approved" ? ("✅ Đã duyệt +" + grantedMinutes + " phút cho con!") : "❌ Đã từ chối yêu cầu");
-  refreshRequests();
+  const who = childLabel || "con";
+  showToast(data.status === "approved"
+    ? ("✅ Đã mở khóa & cộng đúng +" + data.grantedMinutes + " phút cho " + who + "!")
+    : ("❌ Đã từ chối yêu cầu của " + who));
+  await refreshRequests();
+  pollLoop();
+  return true;
 }
 
 // Rewards / Tasks
