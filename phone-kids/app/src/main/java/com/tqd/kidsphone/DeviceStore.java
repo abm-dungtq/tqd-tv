@@ -85,6 +85,21 @@ public final class DeviceStore {
         sp.edit().putString("owner_name", (s != null && !s.isEmpty()) ? s : "Bố Mẹ").apply();
     }
 
+    public String getOwnerAvatar() { return sp.getString("owner_avatar", ""); }
+    public void setOwnerAvatar(String s) {
+        sp.edit().putString("owner_avatar", s != null ? s : "").apply();
+    }
+
+    public String getChildName() { return sp.getString("child_name", ""); }
+    public void setChildName(String s) {
+        sp.edit().putString("child_name", s != null ? s.trim() : "").apply();
+    }
+
+    public String getChildAvatar() { return sp.getString("child_avatar", ""); }
+    public void setChildAvatar(String s) {
+        sp.edit().putString("child_avatar", s != null ? s : "").apply();
+    }
+
     public String getDeviceName() { return sp.getString("device_name", android.os.Build.MODEL); }
     public void setDeviceName(String s) {
         if (s != null && !s.isEmpty()) sp.edit().putString("device_name", s).apply();

@@ -389,7 +389,10 @@ public final class KidsGuardService extends Service {
                 store.setTempUnlockUntilMs(System.currentTimeMillis() + 15 * 60000L);
             }
             store.setOwnerName(res.optString("ownerName", "Bố Mẹ"));
+            store.setOwnerAvatar(res.optString("ownerAvatar", ""));
             store.setDeviceName(res.optString("deviceName", store.getDeviceName()));
+            store.setChildName(res.optString("childName", ""));
+            store.setChildAvatar(res.optString("childAvatar", ""));
             store.setPinCode(res.optString("pinCode", store.getPinCode()));
             store.setDailyLimitMin(res.optInt("dailyLimitMin", 120));
             store.setSubscriptionActive(res.optBoolean("subscriptionActive", true));

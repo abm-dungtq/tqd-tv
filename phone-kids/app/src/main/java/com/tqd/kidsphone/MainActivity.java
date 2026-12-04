@@ -25,6 +25,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -45,6 +46,8 @@ public final class MainActivity extends Activity {
     public static final String EXTRA_ENTER_KIDS_MODE = "enter_kids_mode";
 
     private DeviceStore store;
+    private FrameLayout headerAvatarView;
+    private TextView headerTitleView;
     private TextView headerSubView;
     private TextView pairBannerView;
     private TextView timeSummaryView;
@@ -189,14 +192,19 @@ public final class MainActivity extends Activity {
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        headerAvatarView = AvatarHelper.buildHolder(this, 44);
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        avLp.setMargins(0, 0, dp(10), 0);
+        topRow.addView(headerAvatarView, avLp);
+
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("🛡️ TQD KidGuard");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        titleBox.addView(title);
+        headerTitleView = new TextView(this);
+        headerTitleView.setText("🛡️ TQD KidGuard");
+        headerTitleView.setTextColor(Color.WHITE);
+        headerTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        headerTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleBox.addView(headerTitleView);
 
         headerSubView = new TextView(this);
         headerSubView.setTextColor(Color.parseColor("#94A3B8"));
@@ -351,8 +359,19 @@ public final class MainActivity extends Activity {
 
     private void refreshUi() {
         boolean paired = store.isPaired();
+        String childName = store.getChildName();
+        String childAvatar = store.getChildAvatar();
+        String ownerAvatar = store.getOwnerAvatar();
+        headerTitleView.setText(!childName.isEmpty() ? ("👋 " + childName) : "🛡️ TQD KidGuard");
+        AvatarHelper.bind(
+                headerAvatarView,
+                this,
+                !childAvatar.isEmpty() ? childAvatar : ownerAvatar,
+                !childName.isEmpty() ? "🧒" : "🛡️",
+                44
+        );
         headerSubView.setText(paired
-                ? ("Kết nối: " + store.getOwnerName() + " • Mã " + store.getPairingCode())
+                ? ("Bố/Mẹ: " + store.getOwnerName() + " • Mã " + store.getPairingCode())
                 : ("Chưa ghép nối • Mã ghép: " + store.getPairingCode()));
 
         if (!paired) {

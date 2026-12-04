@@ -30,6 +30,92 @@ function showToast(msg) {
   toastTimer = setTimeout(() => { el.className = "toast"; }, 3000);
 }
 
+function renderAvatarEl(el, avatarStr, fallbackEmoji) {
+  if (!el) return;
+  el.innerHTML = "";
+  const val = String(avatarStr || "").trim();
+  if (val && val.startsWith("data:image/")) {
+    const img = document.createElement("img");
+    img.src = val;
+    img.alt = "avatar";
+    el.appendChild(img);
+  } else {
+    el.textContent = val || fallbackEmoji || "👤";
+  }
+}
+
+function compressAvatarFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("read_error"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("img_error"));
+      img.onload = () => {
+        const attempts = [
+          [128, 0.78],
+          [128, 0.6],
+          [96, 0.55],
+          [72, 0.45]
+        ];
+        const side = Math.min(img.width, img.height);
+        const sx = Math.max(0, Math.floor((img.width - side) / 2));
+        const sy = Math.max(0, Math.floor((img.height - side) / 2));
+        for (const [dim, q] of attempts) {
+          const canvas = document.createElement("canvas");
+          canvas.width = dim;
+          canvas.height = dim;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+          const out = canvas.toDataURL("image/jpeg", q);
+          if (out.length <= 29000) {
+            resolve(out);
+            return;
+          }
+        }
+        reject(new Error("too_large"));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function pickAvatarEmoji(inputId, previewId, emoji) {
+  const inp = document.getElementById(inputId);
+  const prev = document.getElementById(previewId);
+  if (inp) inp.value = emoji;
+  if (prev) renderAvatarEl(prev, emoji, emoji);
+}
+
+function clearAvatarField(inputId, previewId, fallback) {
+  const inp = document.getElementById(inputId);
+  const prev = document.getElementById(previewId);
+  if (inp) inp.value = "";
+  if (prev) renderAvatarEl(prev, "", fallback);
+}
+
+async function onAvatarFilePick(fileInp, inputId, previewId, fallback) {
+  const file = fileInp && fileInp.files && fileInp.files[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressAvatarFile(file);
+    const inp = document.getElementById(inputId);
+    const prev = document.getElementById(previewId);
+    if (inp) inp.value = dataUrl;
+    if (prev) renderAvatarEl(prev, dataUrl, fallback);
+    showToast("✅ Đã chọn ảnh đại diện (bấm Lưu để đồng bộ)");
+  } catch (_) {
+    showToast("⚠️ Ảnh quá lớn hoặc không hợp lệ, vui lòng chọn ảnh khác!");
+  }
+  fileInp.value = "";
+}
+
+function renderHeaderUser() {
+  const av = document.getElementById("headerAvatar");
+  if (av) renderAvatarEl(av, currentUser ? currentUser.avatar : "", "👨‍👩‍👧");
+}
+
 function hap(ms) {
   try { if (navigator.vibrate) navigator.vibrate(ms || 14); } catch (_) {}
 }
@@ -187,7 +273,10 @@ function switchMainTab(tab) {
   });
   if (tab === "rules") refreshUsageData();
   if (tab === "rewards") { refreshRewards(); refreshRequests(); }
-  if (tab === "account" && currentUser && currentUser.role === "admin") loadAdminData();
+  if (tab === "account") {
+    populateProfileForms();
+    if (currentUser && currentUser.role === "admin") loadAdminData();
+  }
 }
 
 function renderSubscriptionUi() {
@@ -249,15 +338,15 @@ function renderDeviceStrip() {
     const online = (Date.now() - (d.lastSeenAt || 0)) < 90000 || !!deviceMqttStates[d.deviceId];
 
     const icoEl = document.createElement("div");
-    icoEl.className = "dev-ico";
-    icoEl.textContent = ico;
+    icoEl.className = "avatar-circle md";
+    renderAvatarEl(icoEl, d.childAvatar, ico);
 
     const meta = document.createElement("div");
     meta.className = "dev-meta";
 
     const nm = document.createElement("div");
     nm.className = "dev-name";
-    nm.textContent = d.deviceName || d.model || d.deviceId;
+    nm.textContent = d.childName ? (d.childName + " • " + (d.deviceName || d.model)) : (d.deviceName || d.model || d.deviceId);
 
     const sub = document.createElement("div");
     sub.className = "dev-sub";
@@ -293,12 +382,15 @@ function renderActiveDeviceState() {
   const st = deviceMqttStates[dev.deviceId] || {};
   const isTv = dev.deviceType === "tv" || dev.appFlavor === "launcher";
 
-  document.getElementById("headerTitle").textContent = dev.deviceName || dev.model || "TQD KidGuard";
+  renderHeaderUser();
+  document.getElementById("headerTitle").textContent = (dev.childName ? (dev.childName + " — ") : "") + (dev.deviceName || dev.model || "TQD KidGuard");
   const online = (Date.now() - (dev.lastSeenAt || 0)) < 90000 || !!deviceMqttStates[dev.deviceId];
   document.getElementById("headerSub").textContent = (currentUser ? currentUser.displayName + " • " : "") + (online ? "Đang kết nối" : "Đồng bộ: " + fmtTimeAgo(dev.lastSeenAt));
   document.getElementById("connDot").className = "brand-dot" + (online ? "" : " off");
 
-  document.getElementById("devStatusHeading").textContent = (dev.deviceType === "tv" ? "📺 " : (dev.deviceType === "phone" ? "📲 " : "📱 ")) + (dev.deviceName || dev.model);
+  const defDevIco = dev.deviceType === "tv" ? "📺" : (dev.deviceType === "phone" ? "📲" : "📱");
+  renderAvatarEl(document.getElementById("devStatusAvatar"), dev.childAvatar, defDevIco);
+  document.getElementById("devStatusHeading").textContent = dev.childName ? (dev.childName + " (" + (dev.deviceName || dev.model) + ")") : (dev.deviceName || dev.model);
 
   const rt = dev.runtime || {};
   const locked = st.parental ? !!st.parental.locked : !!dev.isLocked;
@@ -967,6 +1059,87 @@ async function clearTelegramSettings() {
   showToast("🗑️ Đã xóa cấu hình Telegram");
 }
 
+// Profile Management (Parent & Child)
+function populateProfileForms() {
+  if (currentUser) {
+    document.getElementById("profParentName").value = currentUser.displayName || "";
+    document.getElementById("profParentPhone").value = currentUser.phone || "";
+    document.getElementById("profParentEmail").value = currentUser.email || "";
+    document.getElementById("profParentAvatar").value = currentUser.avatar || "";
+    renderAvatarEl(document.getElementById("profParentAvatarPreview"), currentUser.avatar, "👨‍👩‍👧");
+  }
+  const sel = document.getElementById("profChildSelect");
+  const wrap = document.getElementById("profChildWrap");
+  const empty = document.getElementById("profChildEmpty");
+  if (!sel || !wrap || !empty) return;
+  sel.innerHTML = "";
+  if (!userDevices.length) {
+    wrap.classList.add("hidden");
+    empty.classList.remove("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  empty.classList.add("hidden");
+  userDevices.forEach(d => {
+    const opt = document.createElement("option");
+    opt.value = d.deviceId;
+    opt.textContent = (d.childName ? (d.childName + " — ") : "") + (d.deviceName || d.model || d.deviceId);
+    sel.appendChild(opt);
+  });
+  if (activeDeviceId && userDevices.some(d => d.deviceId === activeDeviceId)) {
+    sel.value = activeDeviceId;
+  }
+  loadChildProfileForm();
+}
+
+function loadChildProfileForm() {
+  const sel = document.getElementById("profChildSelect");
+  if (!sel) return;
+  const dev = userDevices.find(d => d.deviceId === sel.value) || getActiveDevice();
+  if (!dev) return;
+  document.getElementById("profChildName").value = dev.childName || "";
+  document.getElementById("profDevName").value = dev.deviceName || dev.model || "";
+  document.getElementById("profChildAvatar").value = dev.childAvatar || "";
+  renderAvatarEl(document.getElementById("profChildAvatarPreview"), dev.childAvatar, "🧒");
+}
+
+async function saveParentProfile() {
+  const displayName = (document.getElementById("profParentName").value || "").trim();
+  const phone = (document.getElementById("profParentPhone").value || "").trim();
+  const email = (document.getElementById("profParentEmail").value || "").trim();
+  const avatar = document.getElementById("profParentAvatar").value || "";
+  if (!displayName) { showToast("⚠️ Nhập tên hiển thị của Bố/Mẹ!"); return; }
+  const { data } = await apiFetch("/api/profile/update", {
+    method: "POST", body: { displayName, phone, email, avatar }
+  });
+  if (!data || !data.ok) { showToast("⚠️ Không thể lưu hồ sơ Bố/Mẹ"); return; }
+  currentUser = data.user;
+  renderHeaderUser();
+  renderActiveDeviceState();
+  populateProfileForms();
+  if (currentUser && currentUser.role === "admin") loadAdminData();
+  showToast("✅ Đã cập nhật hồ sơ Bố/Mẹ!");
+}
+
+async function saveChildProfile() {
+  const sel = document.getElementById("profChildSelect");
+  const devId = sel ? sel.value : (getActiveDevice() ? getActiveDevice().deviceId : "");
+  if (!devId) return;
+  const childName = (document.getElementById("profChildName").value || "").trim();
+  const deviceName = (document.getElementById("profDevName").value || "").trim();
+  const childAvatar = document.getElementById("profChildAvatar").value || "";
+  const { data } = await apiFetch("/api/devices/update", {
+    method: "POST", body: { deviceId: devId, deviceName, childName, childAvatar }
+  });
+  if (!data || !data.ok) { showToast("⚠️ Không thể lưu thông tin bé"); return; }
+  userDevices = data.devices || userDevices;
+  renderDeviceStrip();
+  renderActiveDeviceState();
+  populateProfileForms();
+  if (cloudConnected) sendCloudCmd({ type: "ping" }, devId);
+  showToast("✅ Đã lưu thông tin bé & đồng bộ sang máy con!");
+}
+
 // Admin Panel
 async function loadAdminData() {
   if (!currentUser || currentUser.role !== "admin") return;
@@ -1018,17 +1191,33 @@ async function loadAdminData() {
       const row = document.createElement("div");
       row.className = "admin-row";
       const left = document.createElement("div");
+      left.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0";
+      const av = document.createElement("div");
+      av.className = "avatar-circle md";
+      renderAvatarEl(av, u.avatar, u.role === "admin" ? "👑" : "👤");
+      const textWrap = document.createElement("div");
       const nm = document.createElement("div");
       nm.style.fontWeight = "800";
-      nm.textContent = u.username + " (" + u.displayName + ")" + (u.role === "admin" ? " 👑" : "");
+      nm.textContent = (u.displayName || "Bố Mẹ") + " (@" + u.username + ")" + (u.role === "admin" ? " 👑" : "");
       const inf = document.createElement("div");
       inf.className = "muted";
-      inf.textContent = u.planStatus + " • " + u.deviceCount + " máy";
-      left.appendChild(nm);
-      left.appendChild(inf);
+      const infoParts = [u.planStatus, u.deviceCount + " máy"];
+      if (u.phone) infoParts.push(u.phone);
+      if (u.email) infoParts.push(u.email);
+      inf.textContent = infoParts.join(" • ");
+      textWrap.appendChild(nm);
+      textWrap.appendChild(inf);
+      left.appendChild(av);
+      left.appendChild(textWrap);
 
       const acts = document.createElement("div");
-      acts.style.cssText = "display:flex;gap:5px";
+      acts.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn sm primary";
+      editBtn.textContent = "✏️ Sửa";
+      editBtn.onclick = () => openAdminEditUser(u);
+      acts.appendChild(editBtn);
       [["+7d", 7], ["+30d", 30], ["Vĩnh viễn", -1]].forEach(([lbl, d]) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -1086,6 +1275,49 @@ async function adminGrantUser(userId, days) {
   loadAdminData();
 }
 
+function openAdminEditUser(u) {
+  document.getElementById("admEditUserId").value = u.id;
+  document.getElementById("admEditMeta").textContent = "User #" + u.id + " • @" + u.username + " • " + u.deviceCount + " thiết bị";
+  document.getElementById("admEditDisplayName").value = u.displayName || "";
+  document.getElementById("admEditAvatar").value = u.avatar || "";
+  renderAvatarEl(document.getElementById("admEditAvatarPreview"), u.avatar, u.role === "admin" ? "👑" : "👤");
+  document.getElementById("admEditPhone").value = u.phone || "";
+  document.getElementById("admEditEmail").value = u.email || "";
+  document.getElementById("admEditPin").value = u.defaultPin || "1601";
+  document.getElementById("admEditRole").value = u.role || "user";
+  document.getElementById("adminUserModal").classList.add("open");
+}
+
+function closeAdminEditUser() {
+  document.getElementById("adminUserModal").classList.remove("open");
+}
+
+async function saveAdminEditUser() {
+  const userId = parseInt(document.getElementById("admEditUserId").value || "0", 10);
+  const displayName = (document.getElementById("admEditDisplayName").value || "").trim();
+  const avatar = document.getElementById("admEditAvatar").value || "";
+  const phone = (document.getElementById("admEditPhone").value || "").trim();
+  const email = (document.getElementById("admEditEmail").value || "").trim();
+  const defaultPin = (document.getElementById("admEditPin").value || "").trim();
+  const role = document.getElementById("admEditRole").value;
+  const { data } = await apiFetch("/api/admin/users/update", {
+    method: "POST", body: { userId, displayName, avatar, phone, email, defaultPin, role }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi cập nhật tài khoản"));
+    return;
+  }
+  if (currentUser && Number(currentUser.id) === userId) {
+    currentUser = data.user;
+    renderHeaderUser();
+    renderActiveDeviceState();
+    populateProfileForms();
+  }
+  closeAdminEditUser();
+  loadAdminData();
+  showToast("✅ Đã cập nhật thông tin tài khoản!");
+}
+
 // Modals: Pair & Device Settings
 function openPairModal() {
   document.getElementById("pairCodeInput").value = "";
@@ -1135,6 +1367,7 @@ function openDeviceSettingsModal() {
   if (!dev) return;
   document.getElementById("devModalMeta").textContent = "ID: " + dev.deviceId + " • Mã: " + dev.pairingCode;
   document.getElementById("editDevName").value = dev.deviceName || dev.model || "";
+  document.getElementById("editChildName").value = dev.childName || "";
   document.getElementById("editDevFlavor").value = dev.appFlavor || "guard";
   document.getElementById("devModal").classList.add("open");
 }
@@ -1145,15 +1378,17 @@ async function saveDeviceSettings() {
   const dev = getActiveDevice();
   if (!dev) return;
   const deviceName = (document.getElementById("editDevName").value || "").trim() || dev.deviceName;
+  const childName = (document.getElementById("editChildName").value || "").trim();
   const appFlavor = document.getElementById("editDevFlavor").value;
   const { data } = await apiFetch("/api/devices/update", {
-    method: "POST", body: { deviceId: dev.deviceId, deviceName, appFlavor }
+    method: "POST", body: { deviceId: dev.deviceId, deviceName, childName, appFlavor }
   });
   if (data && data.ok) {
     userDevices = data.devices || userDevices;
     closeDeviceSettingsModal();
     renderDeviceStrip();
     renderActiveDeviceState();
+    populateProfileForms();
     showToast("✅ Đã lưu cài đặt thiết bị!");
   }
 }
@@ -1314,10 +1549,12 @@ async function enterApp() {
   if ("Notification" in window && Notification.permission === "default") {
     try { Notification.requestPermission().catch(() => {}); } catch (_) {}
   }
+  renderHeaderUser();
   renderSubscriptionUi();
   renderDeviceStrip();
   renderActiveDeviceState();
   populatePolicyForm();
+  populateProfileForms();
 
   if (currentUser) {
     document.getElementById("accPinInput").value = currentUser.defaultPin || "1601";
@@ -1341,6 +1578,7 @@ async function pollLoop() {
     currentUser = data.user;
     currentSub = data.subscription;
     userDevices = data.devices || [];
+    renderHeaderUser();
     renderSubscriptionUi();
     renderDeviceStrip();
     renderActiveDeviceState();

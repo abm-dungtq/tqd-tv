@@ -170,6 +170,23 @@ function safeJsonParse(raw, fallback) {
   }
 }
 
+function sanitizeAvatar(raw) {
+  if (raw === null || raw === undefined) return "";
+  const s = String(raw).trim();
+  if (!s) return "";
+  if (s.startsWith("data:image/")) {
+    if (s.length <= 32000 && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
+      return s;
+    }
+    return "";
+  }
+  const lower = s.toLowerCase();
+  if (lower.includes("http:") || lower.includes("https:") || lower.includes("javascript:") || s.includes("<") || s.includes(">")) {
+    return "";
+  }
+  return Array.from(s).slice(0, 8).join("").slice(0, 16);
+}
+
 function defaultPolicy() {
   return {
     allowedPackages: [],
@@ -290,6 +307,7 @@ function sanitizeUser(row) {
     id: row.id,
     username: row.username,
     displayName: row.display_name || "Bố Mẹ",
+    avatar: row.avatar || "",
     defaultPin: row.default_pin || "1601",
     email: row.email || "",
     phone: row.phone || "",
@@ -315,6 +333,7 @@ async function ensureDb(db) {
       username TEXT NOT NULL UNIQUE COLLATE NOCASE,
       password_hash TEXT NOT NULL,
       display_name TEXT NOT NULL DEFAULT 'Bố Mẹ',
+      avatar TEXT NOT NULL DEFAULT '',
       default_pin TEXT NOT NULL DEFAULT '1601',
       email TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL DEFAULT '',
@@ -339,6 +358,8 @@ async function ensureDb(db) {
       pairing_code TEXT NOT NULL UNIQUE,
       owner_user_id INTEGER,
       device_name TEXT NOT NULL,
+      child_name TEXT NOT NULL DEFAULT '',
+      child_avatar TEXT NOT NULL DEFAULT '',
       device_type TEXT NOT NULL DEFAULT 'tablet',
       app_flavor TEXT NOT NULL DEFAULT 'guard',
       model TEXT NOT NULL DEFAULT '',
@@ -421,6 +442,9 @@ async function ensureDb(db) {
     "ALTER TABLE users ADD COLUMN active_license_key TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN telegram_bot_token TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE devices ADD COLUMN child_name TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE devices ADD COLUMN child_avatar TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE devices ADD COLUMN device_token TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE devices ADD COLUMN battery_level INTEGER NOT NULL DEFAULT -1",
     "ALTER TABLE devices ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0",
@@ -457,6 +481,7 @@ async function ensureDb(db) {
 async function listDevicesForUser(db, userId) {
   const { results } = await db.prepare(
     `SELECT device_id AS deviceId, pairing_code AS pairingCode, device_name AS deviceName,
+            child_name AS childName, child_avatar AS childAvatar,
             device_type AS deviceType, app_flavor AS appFlavor, model, pin_code AS pinCode,
             battery_level AS batteryLevel, is_locked AS isLocked,
             daily_limit_min AS dailyLimitMin, used_today_min AS usedTodayMin,
@@ -468,6 +493,8 @@ async function listDevicesForUser(db, userId) {
     deviceId: d.deviceId,
     pairingCode: d.pairingCode,
     deviceName: d.deviceName,
+    childName: d.childName || "",
+    childAvatar: d.childAvatar || "",
     deviceType: d.deviceType,
     appFlavor: d.appFlavor,
     model: d.model,
@@ -744,6 +771,26 @@ export default {
           return jsonResp({ ok: true });
         }
 
+        // 5b. POST /api/profile/update
+        if (path === "/api/profile/update" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+          const displayName = body.displayName !== undefined
+            ? (String(body.displayName || "").trim().slice(0, 60) || "Bố Mẹ")
+            : sess.row.display_name;
+          const avatar = body.avatar !== undefined ? sanitizeAvatar(body.avatar) : (sess.row.avatar || "");
+          const email = body.email !== undefined ? String(body.email || "").trim().slice(0, 120) : (sess.row.email || "");
+          const phone = body.phone !== undefined ? String(body.phone || "").trim().slice(0, 30) : (sess.row.phone || "");
+
+          await db.prepare(
+            "UPDATE users SET display_name = ?1, avatar = ?2, email = ?3, phone = ?4 WHERE id = ?5"
+          ).bind(displayName, avatar, email, phone, sess.row.id).run();
+
+          const updated = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(sess.row.id).first();
+          return jsonResp({ ok: true, user: sanitizeUser(updated) });
+        }
+
         // 6. GET /api/license/status
         if (path === "/api/license/status" && request.method === "GET") {
           const sess = await getAuthenticatedSession(request, db);
@@ -856,7 +903,8 @@ export default {
 
           if (path === "/api/admin/users" && request.method === "GET") {
             const { results } = await db.prepare(
-              `SELECT u.id, u.username, u.display_name AS displayName, u.role, u.plan_status AS planStatus,
+              `SELECT u.id, u.username, u.display_name AS displayName, u.avatar, u.email, u.phone, u.default_pin AS defaultPin,
+                      u.role, u.plan_status AS planStatus,
                       u.trial_ends_at AS trialEndsAt, u.license_expires_at AS licenseExpiresAt,
                       u.active_license_key AS activeLicenseKey, u.created_at AS createdAt,
                       (SELECT COUNT(*) FROM devices d WHERE d.owner_user_id = u.id) AS deviceCount
@@ -879,6 +927,50 @@ export default {
               await db.prepare("UPDATE users SET license_expires_at = ?1, plan_status = 'active' WHERE id = ?2").bind(nextExp, targetId).run();
             }
             return jsonResp({ ok: true });
+          }
+
+          if (path === "/api/admin/users/update" && request.method === "POST") {
+            const body = await request.json();
+            const targetId = parseInt(body.userId || "0", 10);
+            const target = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(targetId).first();
+            if (!target) return jsonResp({ ok: false, error: "user_not_found" }, 404);
+
+            const displayName = body.displayName !== undefined
+              ? (String(body.displayName || "").trim().slice(0, 60) || "Bố Mẹ")
+              : target.display_name;
+            const avatar = body.avatar !== undefined ? sanitizeAvatar(body.avatar) : (target.avatar || "");
+            const email = body.email !== undefined ? String(body.email || "").trim().slice(0, 120) : (target.email || "");
+            const phone = body.phone !== undefined ? String(body.phone || "").trim().slice(0, 30) : (target.phone || "");
+            let role = target.role || "user";
+            if (body.role === "admin" || body.role === "user") {
+              if (Number(targetId) !== Number(sess.row.id) || body.role === "admin") {
+                role = body.role;
+              }
+            }
+            let defaultPin = target.default_pin || "1601";
+            let pinChanged = false;
+            if (body.defaultPin !== undefined && /^\d{4,6}$/.test(String(body.defaultPin).trim())) {
+              const cleanPin = String(body.defaultPin).trim();
+              if (cleanPin !== defaultPin) {
+                defaultPin = cleanPin;
+                pinChanged = true;
+              }
+            }
+
+            await db.prepare(
+              "UPDATE users SET display_name = ?1, avatar = ?2, email = ?3, phone = ?4, role = ?5, default_pin = ?6 WHERE id = ?7"
+            ).bind(displayName, avatar, email, phone, role, defaultPin, targetId).run();
+
+            if (pinChanged) {
+              await db.prepare("UPDATE devices SET pin_code = ?1 WHERE owner_user_id = ?2").bind(defaultPin, targetId).run();
+              const targetDevs = await listDevicesForUser(db, targetId);
+              for (const d of targetDevs) {
+                await enqueueCommand(db, d.deviceId, "update_pin", { newPin: defaultPin });
+              }
+            }
+
+            const updated = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(targetId).first();
+            return jsonResp({ ok: true, user: sanitizeUser(updated) });
           }
         }
 
@@ -931,9 +1023,13 @@ export default {
           }
 
           let ownerName = "";
+          let ownerAvatar = "";
           if (row && row.owner_user_id) {
-            const ownerRow = await db.prepare("SELECT display_name FROM users WHERE id = ?1").bind(row.owner_user_id).first();
-            if (ownerRow) ownerName = ownerRow.display_name;
+            const ownerRow = await db.prepare("SELECT display_name, avatar FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) {
+              ownerName = ownerRow.display_name || "Bố Mẹ";
+              ownerAvatar = ownerRow.avatar || "";
+            }
           }
 
           return jsonResp({
@@ -943,7 +1039,10 @@ export default {
             deviceToken: devToken,
             paired: !!(row && row.owner_user_id),
             ownerName,
+            ownerAvatar,
             deviceName: row ? row.device_name : model,
+            childName: row ? (row.child_name || "") : "",
+            childAvatar: row ? (row.child_avatar || "") : "",
             pinCode: row ? row.pin_code : "1601"
           });
         }
@@ -958,9 +1057,13 @@ export default {
           if (!row) return jsonResp({ ok: false, paired: false });
 
           let ownerName = "";
+          let ownerAvatar = "";
           if (row.owner_user_id) {
-            const ownerRow = await db.prepare("SELECT display_name FROM users WHERE id = ?1").bind(row.owner_user_id).first();
-            if (ownerRow) ownerName = ownerRow.display_name;
+            const ownerRow = await db.prepare("SELECT display_name, avatar FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) {
+              ownerName = ownerRow.display_name || "Bố Mẹ";
+              ownerAvatar = ownerRow.avatar || "";
+            }
           }
           return jsonResp({
             ok: true,
@@ -968,7 +1071,10 @@ export default {
             pairingCode: row.pairing_code,
             paired: !!row.owner_user_id,
             ownerName,
+            ownerAvatar,
             deviceName: row.device_name,
+            childName: row.child_name || "",
+            childAvatar: row.child_avatar || "",
             pinCode: row.pin_code
           });
         }
@@ -1052,9 +1158,13 @@ export default {
             const devId = String(body.deviceId).trim();
             const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(devId, sess.row.id).first();
             if (devRow) {
-              const nm = String(body.deviceName || devRow.device_name).trim();
+              const nm = body.deviceName !== undefined ? (String(body.deviceName || "").trim().slice(0, 60) || devRow.device_name) : devRow.device_name;
               const fl = ["launcher", "guard", "phone-kids"].includes(body.appFlavor) ? body.appFlavor : devRow.app_flavor;
-              await db.prepare("UPDATE devices SET device_name = ?1, app_flavor = ?2 WHERE device_id = ?3").bind(nm, fl, devId).run();
+              const cName = body.childName !== undefined ? String(body.childName || "").trim().slice(0, 60) : (devRow.child_name || "");
+              const cAvatar = body.childAvatar !== undefined ? sanitizeAvatar(body.childAvatar) : (devRow.child_avatar || "");
+              await db.prepare(
+                "UPDATE devices SET device_name = ?1, app_flavor = ?2, child_name = ?3, child_avatar = ?4 WHERE device_id = ?5"
+              ).bind(nm, fl, cName, cAvatar, devId).run();
             }
           }
 
@@ -1134,12 +1244,14 @@ export default {
           }
 
           let ownerName = "";
+          let ownerAvatar = "";
           let subscriptionActive = false;
           let subscriptionStatus = "unpaired";
           if (row.owner_user_id) {
             const ownerRow = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(row.owner_user_id).first();
             if (ownerRow) {
               ownerName = ownerRow.display_name || "Bố Mẹ";
+              ownerAvatar = ownerRow.avatar || "";
               const sub = computeSubscription(ownerRow, now);
               subscriptionActive = sub.active;
               subscriptionStatus = sub.status;
@@ -1158,7 +1270,10 @@ export default {
             ok: true,
             paired: !!row.owner_user_id,
             ownerName,
+            ownerAvatar,
             deviceName: row.device_name,
+            childName: row.child_name || "",
+            childAvatar: row.child_avatar || "",
             pinCode: row.pin_code || "1601",
             dailyLimitMin: Number(row.daily_limit_min ?? 120),
             policy: mergePolicy(row.policy_json),

@@ -337,7 +337,96 @@ async function runTests() {
     assert.equal(recoverAct.body.subscription.active, true);
     console.log("[PASS] 10. Expired Trial Enforcement (402) & License Recovery");
 
-    console.log("\nALL 10 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+    // 11. Parent, Child & Admin Profile Management
+    const profRes = await req("/api/profile/update", {
+      method: "POST",
+      token: parentToken,
+      body: { displayName: "Mẹ Lan", avatar: "👩", phone: "0912345678", email: "melan@tqd.me" }
+    });
+    assert.equal(profRes.status, 200);
+    assert.equal(profRes.body.user.displayName, "Mẹ Lan");
+    assert.equal(profRes.body.user.avatar, "👩");
+    assert.equal(profRes.body.user.phone, "0912345678");
+
+    // Verify sanitizeAvatar strips unsafe strings and accepts compact data:image PNG/JPEG
+    const badAv = await req("/api/profile/update", {
+      method: "POST",
+      token: parentToken,
+      body: { avatar: "javascript:alert(1)" }
+    });
+    assert.equal(badAv.status, 200);
+    assert.equal(badAv.body.user.avatar, "");
+
+    const pngAv = await req("/api/profile/update", {
+      method: "POST",
+      token: parentToken,
+      body: { avatar: "data:image/png;base64,iVBORw0KGgo=" }
+    });
+    assert.equal(pngAv.status, 200);
+    assert.equal(pngAv.body.user.avatar, "data:image/png;base64,iVBORw0KGgo=");
+
+    await req("/api/profile/update", {
+      method: "POST",
+      token: parentToken,
+      body: { avatar: "👩" }
+    });
+
+    const childUpd = await req("/api/devices/update", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", deviceName: "Máy của Bống", childName: "Bé Bống", childAvatar: "👧" }
+    });
+    assert.equal(childUpd.status, 200);
+    const updatedPhone = childUpd.body.devices.find(d => d.deviceId === "phone_test01");
+    assert.ok(updatedPhone);
+    assert.equal(updatedPhone.childName, "Bé Bống");
+    assert.equal(updatedPhone.childAvatar, "👧");
+
+    const syncProf = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+    assert.equal(syncProf.status, 200);
+    assert.equal(syncProf.body.ownerName, "Mẹ Lan");
+    assert.equal(syncProf.body.ownerAvatar, "👩");
+    assert.equal(syncProf.body.childName, "Bé Bống");
+    assert.equal(syncProf.body.childAvatar, "👧");
+
+    // Non-admin must get 403 on /api/admin/users/update
+    const nonAdmRes = await req("/api/admin/users/update", {
+      method: "POST",
+      token: parentToken,
+      body: { userId: 1, displayName: "Hack" }
+    });
+    assert.equal(nonAdmRes.status, 403);
+
+    const admUsers = await req("/api/admin/users", { token: adminToken });
+    assert.equal(admUsers.status, 200);
+    const parentRow = admUsers.body.users.find(u => u.displayName === "Mẹ Lan");
+    assert.ok(parentRow);
+    assert.equal(parentRow.avatar, "👩");
+
+    const admUpd = await req("/api/admin/users/update", {
+      method: "POST",
+      token: adminToken,
+      body: {
+        userId: parentRow.id,
+        displayName: "Bố Tùng Admin Sửa",
+        avatar: "👨",
+        phone: "0988777666",
+        email: "botung@tqd.me"
+      }
+    });
+    assert.equal(admUpd.status, 200);
+    assert.equal(admUpd.body.user.displayName, "Bố Tùng Admin Sửa");
+    assert.equal(admUpd.body.user.avatar, "👨");
+
+    const meAfterAdm = await req("/api/me", { token: parentToken });
+    assert.equal(meAfterAdm.body.user.displayName, "Bố Tùng Admin Sửa");
+    assert.equal(meAfterAdm.body.user.avatar, "👨");
+    console.log("[PASS] 11. Parent, Child & Admin Profile Management");
+
+    console.log("\nALL 11 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
   } catch (err) {
     console.error("TEST FAILED:", err);
     console.error("WRANGLER LOGS:\n" + logs);

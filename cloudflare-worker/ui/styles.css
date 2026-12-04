@@ -598,3 +598,49 @@ button, input, select, textarea {
   font-size: 13px;
   font-weight: 700;
 }
+
+/* Profiles & Avatars */
+.avatar-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.35), rgba(14, 165, 233, 0.25));
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+  font-weight: 800;
+  flex-shrink: 0;
+  overflow: hidden;
+  user-select: none;
+}
+.avatar-circle.sm { width: 32px; height: 32px; font-size: 16px; }
+.avatar-circle.md { width: 42px; height: 42px; font-size: 21px; }
+.avatar-circle.lg { width: 62px; height: 62px; font-size: 32px; }
+.avatar-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.profile-card-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.emoji-picker {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.emoji-chip {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px 8px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: all .15s;
+}
+.emoji-chip:hover { border-color: #38bdf8; transform: translateY(-1px); }

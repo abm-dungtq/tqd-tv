@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -38,6 +39,8 @@ public final class LockOverlayManager {
     private final Listener listener;
 
     private View lockView;
+    private TextView lockBadgeView;
+    private FrameLayout lockAvatarView;
     private TextView lockTitleView;
     private TextView lockSubView;
     private TextView requestStatusView;
@@ -86,10 +89,11 @@ public final class LockOverlayManager {
             activeBlockedLabel = blockedLabel != null ? blockedLabel : "";
 
             if (lockView != null) {
+                refreshHeaderProfile();
                 if (lockTitleView != null) lockTitleView.setText(reason);
                 if (lockSubView != null) {
                     lockSubView.setText(activeBlockedLabel.isEmpty()
-                            ? "Nhờ bố mẹ duyệt thêm thời gian hoặc nhập PIN phụ huynh."
+                            ? ("Nhờ " + store.getOwnerName() + " duyệt thêm thời gian hoặc nhập PIN phụ huynh.")
                             : ("Ứng dụng: " + activeBlockedLabel + " chưa được mở lúc này."));
                 }
                 refreshCallButtonVisibility();
@@ -108,20 +112,20 @@ public final class LockOverlayManager {
             scroll.addView(root, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            TextView badge = new TextView(ctx);
-            badge.setText("🛡️ TQD KidGuard");
-            badge.setTextColor(Color.parseColor("#7DD3FC"));
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            badge.setTypeface(Typeface.DEFAULT_BOLD);
-            badge.setGravity(Gravity.CENTER);
-            root.addView(badge);
+            lockBadgeView = new TextView(ctx);
+            lockBadgeView.setText("🛡️ TQD KidGuard");
+            lockBadgeView.setTextColor(Color.parseColor("#7DD3FC"));
+            lockBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            lockBadgeView.setTypeface(Typeface.DEFAULT_BOLD);
+            lockBadgeView.setGravity(Gravity.CENTER);
+            root.addView(lockBadgeView);
 
-            TextView icon = new TextView(ctx);
-            icon.setText("⏳");
-            icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40);
-            icon.setGravity(Gravity.CENTER);
-            icon.setPadding(0, dp(8), 0, dp(2));
-            root.addView(icon);
+            lockAvatarView = AvatarHelper.buildHolder(ctx, 64);
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(64), dp(64));
+            avLp.topMargin = dp(10);
+            avLp.bottomMargin = dp(6);
+            root.addView(lockAvatarView, avLp);
+            refreshHeaderProfile();
 
             lockTitleView = new TextView(ctx);
             lockTitleView.setText(reason);
@@ -133,7 +137,7 @@ public final class LockOverlayManager {
 
             lockSubView = new TextView(ctx);
             lockSubView.setText(activeBlockedLabel.isEmpty()
-                    ? "Nhờ bố mẹ duyệt thêm thời gian hoặc nhập PIN phụ huynh."
+                    ? ("Nhờ " + store.getOwnerName() + " duyệt thêm thời gian hoặc nhập PIN phụ huynh.")
                     : ("Ứng dụng: " + activeBlockedLabel + " chưa được mở lúc này."));
             lockSubView.setTextColor(Color.parseColor("#94A3B8"));
             lockSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -317,6 +321,19 @@ public final class LockOverlayManager {
         if (callParentBtn == null) return;
         boolean show = store.isToolEnabled("callParent", true) && !store.getParentPhone().isEmpty();
         callParentBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void refreshHeaderProfile() {
+        if (lockBadgeView != null) {
+            String cn = store.getChildName();
+            lockBadgeView.setText(!cn.isEmpty()
+                    ? ("🛡️ TQD KidGuard • " + cn)
+                    : ("🛡️ TQD KidGuard • " + store.getOwnerName()));
+        }
+        if (lockAvatarView != null) {
+            String av = !store.getChildAvatar().isEmpty() ? store.getChildAvatar() : store.getOwnerAvatar();
+            AvatarHelper.bind(lockAvatarView, ctx, av, !store.getChildName().isEmpty() ? "🧒" : "⏳", 64);
+        }
     }
 
     private void onKeypadClick(String k) {

@@ -106,6 +106,7 @@
     <div class="top-bar">
       <div class="brand-row">
         <div id="connDot" class="brand-dot cloud"></div>
+        <div id="headerAvatar" class="avatar-circle sm" style="cursor:pointer" onclick="switchMainTab('account')" title="Hồ sơ Bố Mẹ &amp; Bé">👨‍👩‍👧</div>
         <div>
           <div class="brand-name" id="headerTitle">TQD KidGuard</div>
           <div class="muted" id="headerSub">Đang đồng bộ...</div>
@@ -175,7 +176,10 @@
       <div id="activeDeviceBox" class="hidden" style="display:flex;flex-direction:column;gap:12px">
         <div class="card highlight">
           <div class="sec-title">
-            <span id="devStatusHeading">📱 Trạng thái thiết bị</span>
+            <span style="display:flex;align-items:center;gap:7px">
+              <span id="devStatusAvatar" class="avatar-circle sm">📱</span>
+              <span id="devStatusHeading">Trạng thái thiết bị</span>
+            </span>
             <div style="display:flex;gap:6px;align-items:center">
               <span id="devStateBadge" class="pill ok">🟢 Đang hoạt động</span>
               <button type="button" class="btn sm ghost" onclick="openDeviceSettingsModal()">⚙️</button>
@@ -463,6 +467,88 @@
 
     <!-- TAB 4: ACCOUNT, LICENSE & ADMIN -->
     <div id="tabAccount" class="tab-pane hidden">
+      <!-- Profile Management: Parent & Child -->
+      <div class="card highlight" style="margin-bottom:12px">
+        <div class="sec-title">
+          <span>👤 Hồ Sơ Bố Mẹ &amp; Bé</span>
+          <span class="pill ok">Đồng bộ sang APK</span>
+        </div>
+
+        <div class="profile-card-row">
+          <div id="profParentAvatarPreview" class="avatar-circle lg">👨‍👩‍👧</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:13px;font-weight:800;margin-bottom:4px">Thông tin Bố / Mẹ</div>
+            <div class="emoji-picker">
+              <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profParentAvatar','profParentAvatarPreview','👨')">👨</button>
+              <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profParentAvatar','profParentAvatarPreview','👩')">👩</button>
+              <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profParentAvatar','profParentAvatarPreview','🧔')">🧔</button>
+              <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profParentAvatar','profParentAvatarPreview','👱‍♀️')">👱‍♀️</button>
+              <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profParentAvatar','profParentAvatarPreview','👨‍👩‍👧')">👨‍👩‍👧</button>
+              <label class="emoji-chip" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">📷 Ảnh
+                <input type="file" accept="image/*" style="display:none" onchange="onAvatarFilePick(this,'profParentAvatar','profParentAvatarPreview','👨‍👩‍👧')">
+              </label>
+              <button type="button" class="emoji-chip" style="font-size:12px" onclick="clearAvatarField('profParentAvatar','profParentAvatarPreview','👨‍👩‍👧')">↺</button>
+            </div>
+            <input id="profParentAvatar" type="hidden" value="">
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label for="profParentName">Tên hiển thị Bố/Mẹ</label>
+            <input id="profParentName" class="inp" type="text" placeholder="VD: Ba Dũng / Mẹ Lan">
+          </div>
+          <div class="field">
+            <label for="profParentPhone">Số điện thoại</label>
+            <input id="profParentPhone" class="inp" type="tel" placeholder="09xx xxx xxx">
+          </div>
+          <div class="field">
+            <label for="profParentEmail">Email</label>
+            <input id="profParentEmail" class="inp" type="email" placeholder="email@domain.com">
+          </div>
+        </div>
+        <button type="button" class="btn primary full" onclick="saveParentProfile()">💾 Lưu Hồ Sơ Bố Mẹ</button>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
+
+        <div id="profChildEmpty" class="muted hidden">Chưa có thiết bị nào được ghép nối để chỉnh thông tin bé.</div>
+        <div id="profChildWrap">
+          <div class="field">
+            <label for="profChildSelect">Chọn thiết bị / Bé cần sửa</label>
+            <select id="profChildSelect" class="inp" onchange="loadChildProfileForm()"></select>
+          </div>
+          <div class="profile-card-row">
+            <div id="profChildAvatarPreview" class="avatar-circle lg">🧒</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:13px;font-weight:800;margin-bottom:4px">Ảnh đại diện của Bé</div>
+              <div class="emoji-picker">
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','👦')">👦</button>
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','👧')">👧</button>
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','🧒')">🧒</button>
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','🐼')">🐼</button>
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','🦊')">🦊</button>
+                <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('profChildAvatar','profChildAvatarPreview','🚀')">🚀</button>
+                <label class="emoji-chip" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">📷 Ảnh
+                  <input type="file" accept="image/*" style="display:none" onchange="onAvatarFilePick(this,'profChildAvatar','profChildAvatarPreview','🧒')">
+                </label>
+                <button type="button" class="emoji-chip" style="font-size:12px" onclick="clearAvatarField('profChildAvatar','profChildAvatarPreview','🧒')">↺</button>
+              </div>
+              <input id="profChildAvatar" type="hidden" value="">
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="profChildName">Tên của Bé</label>
+              <input id="profChildName" class="inp" type="text" placeholder="VD: Bé Bống / Cu Bin">
+            </div>
+            <div class="field">
+              <label for="profDevName">Tên thiết bị</label>
+              <input id="profDevName" class="inp" type="text" placeholder="VD: Điện thoại của Bống">
+            </div>
+          </div>
+          <button type="button" class="btn ok full" onclick="saveChildProfile()">💾 Lưu Hồ Sơ Bé &amp; Đồng Bộ Máy Con</button>
+        </div>
+      </div>
+
       <!-- Subscription & License Activation -->
       <div class="card highlight">
         <div class="sec-title">
@@ -606,8 +692,12 @@
     </div>
     <div id="devModalMeta" class="muted" style="margin-bottom:10px;font-family:ui-monospace,monospace"></div>
     <div class="field">
-      <label for="editDevName">Tên hiển thị</label>
+      <label for="editDevName">Tên hiển thị thiết bị</label>
       <input id="editDevName" class="inp" type="text">
+    </div>
+    <div class="field">
+      <label for="editChildName">Tên của Bé</label>
+      <input id="editChildName" class="inp" type="text" placeholder="VD: Bé Bống">
     </div>
     <div class="field">
       <label for="editDevFlavor">Chế độ điều khiển</label>
@@ -620,6 +710,65 @@
     <div class="grid-2" style="margin-top:12px">
       <button type="button" class="btn primary" onclick="saveDeviceSettings()">💾 Lưu</button>
       <button type="button" class="btn danger" onclick="unpairCurrentDevice()">🗑️ Gỡ thiết bị</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: ADMIN EDIT USER -->
+<div id="adminUserModal" class="modal-backdrop" onclick="if(event.target===this)closeAdminEditUser()">
+  <div class="modal-box">
+    <div class="sec-title">
+      <span>👑 Chỉnh Sửa Tài Khoản Người Dùng</span>
+      <button type="button" class="btn sm danger" onclick="closeAdminEditUser()">✕</button>
+    </div>
+    <div id="admEditMeta" class="muted" style="margin-bottom:10px;font-family:ui-monospace,monospace"></div>
+    <input id="admEditUserId" type="hidden" value="">
+    <div class="profile-card-row">
+      <div id="admEditAvatarPreview" class="avatar-circle lg">👤</div>
+      <div style="flex:1;min-width:0">
+        <div class="emoji-picker">
+          <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('admEditAvatar','admEditAvatarPreview','👨')">👨</button>
+          <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('admEditAvatar','admEditAvatarPreview','👩')">👩</button>
+          <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('admEditAvatar','admEditAvatarPreview','👨‍👩‍👧')">👨‍👩‍👧</button>
+          <button type="button" class="emoji-chip" onclick="pickAvatarEmoji('admEditAvatar','admEditAvatarPreview','👑')">👑</button>
+          <label class="emoji-chip" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">📷 Ảnh
+            <input type="file" accept="image/*" style="display:none" onchange="onAvatarFilePick(this,'admEditAvatar','admEditAvatarPreview','👤')">
+          </label>
+          <button type="button" class="emoji-chip" style="font-size:12px" onclick="clearAvatarField('admEditAvatar','admEditAvatarPreview','👤')">↺</button>
+        </div>
+        <input id="admEditAvatar" type="hidden" value="">
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="admEditDisplayName">Tên hiển thị Bố/Mẹ</label>
+        <input id="admEditDisplayName" class="inp" type="text">
+      </div>
+      <div class="field">
+        <label for="admEditPin">PIN mở khóa (4-6 số)</label>
+        <input id="admEditPin" class="inp" type="tel" inputmode="numeric" maxlength="6">
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="admEditPhone">Số điện thoại</label>
+        <input id="admEditPhone" class="inp" type="tel">
+      </div>
+      <div class="field">
+        <label for="admEditEmail">Email</label>
+        <input id="admEditEmail" class="inp" type="email">
+      </div>
+    </div>
+    <div class="field">
+      <label for="admEditRole">Vai trò</label>
+      <select id="admEditRole" class="inp">
+        <option value="user">👨‍👩‍👧 Phụ huynh (user)</option>
+        <option value="admin">👑 Quản trị viên (admin)</option>
+      </select>
+    </div>
+    <div class="grid-2" style="margin-top:12px">
+      <button type="button" class="btn primary" onclick="saveAdminEditUser()">💾 Lưu Thay Đổi</button>
+      <button type="button" class="btn ghost" onclick="closeAdminEditUser()">Hủy</button>
     </div>
   </div>
 </div>
