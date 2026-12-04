@@ -77,6 +77,9 @@ public final class DeviceStore {
     public boolean isPaired() { return sp.getBoolean("paired", false); }
     public void setPaired(boolean v) { sp.edit().putBoolean("paired", v).apply(); }
 
+    public boolean isParentMode() { return sp.getBoolean("parent_mode", false); }
+    public void setParentMode(boolean v) { sp.edit().putBoolean("parent_mode", v).apply(); }
+
     public String getOwnerName() { return sp.getString("owner_name", "Bố Mẹ"); }
     public void setOwnerName(String s) {
         sp.edit().putString("owner_name", (s != null && !s.isEmpty()) ? s : "Bố Mẹ").apply();

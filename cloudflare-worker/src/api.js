@@ -1094,6 +1094,7 @@ export default {
             currentApp: String(body.currentApp ?? prevRuntime.currentApp ?? ""),
             currentAppLabel: String(body.currentAppLabel ?? prevRuntime.currentAppLabel ?? ""),
             bonusTodayMin: typeof body.bonusTodayMin === "number" ? body.bonusTodayMin : Number(prevRuntime.bonusTodayMin || 0),
+            parentMode: typeof body.parentMode === "boolean" ? body.parentMode : !!prevRuntime.parentMode,
             installedApps: Array.isArray(body.installedApps) ? body.installedApps.slice(0, 80) : (prevRuntime.installedApps || []),
             syncedAt: now
           };
@@ -1304,7 +1305,7 @@ export default {
           const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
           if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
 
-          const allowed = ["lock", "unlock", "grant_time", "message", "timer", "update_pin"];
+          const allowed = ["lock", "unlock", "grant_time", "message", "timer", "update_pin", "enter_kids_mode", "enter_parent_mode"];
           if (!allowed.includes(commandType)) {
             return jsonResp({ ok: false, error: "invalid_command_type" }, 400);
           }

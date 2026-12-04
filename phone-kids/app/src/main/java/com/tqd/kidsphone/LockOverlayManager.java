@@ -347,9 +347,21 @@ public final class LockOverlayManager {
             store.setManualLocked(false, "");
             store.setCountdownEndMs(0L);
             store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
+            boolean switchToParent = "com.android.settings".equals(activeBlockedPkg)
+                    || "com.google.android.packageinstaller".equals(activeBlockedPkg)
+                    || "com.android.packageinstaller".equals(activeBlockedPkg)
+                    || UsageTracker.getOtherLauncherPackages(ctx).contains(activeBlockedPkg);
+            if (switchToParent) {
+                store.setParentMode(true);
+            }
             hideLock();
             if (listener != null) listener.onPinUnlocked();
-            showBanner("🔓 Đã mở khóa Phụ huynh", "Tạm mở khóa trong 30 phút.", "#166534", 4000);
+            showBanner(
+                    switchToParent ? "👨‍👩‍👧 Đã chuyển Màn hình Bố Mẹ" : "🔓 Đã mở khóa Phụ huynh",
+                    switchToParent ? "Chạm thông báo TQD KidGuard để bật lại Chế độ Trẻ em." : "Tạm mở khóa trong 30 phút.",
+                    "#166534",
+                    4500
+            );
         } else if (showErrorOnMismatch) {
             int count = enteredPin.length();
             enteredPin.setLength(0);

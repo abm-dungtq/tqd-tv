@@ -70,6 +70,7 @@ public final class ApiClient {
             body.put("currentAppLabel", currentLabel != null ? currentLabel : "");
             body.put("usedTodayMin", usedTodayMin);
             body.put("bonusTodayMin", store.getBonusTodayMin());
+            body.put("parentMode", store.isParentMode());
             body.put("dayKey", DeviceStore.todayKey());
 
             JSONArray appsArr = new JSONArray();

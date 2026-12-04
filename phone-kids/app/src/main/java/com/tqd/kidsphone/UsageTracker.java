@@ -4,6 +4,7 @@ import android.app.AppOpsManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -73,7 +74,6 @@ public final class UsageTracker {
     public static Set<String> getAlwaysAllowedSystemPackages(Context ctx) {
         Set<String> safe = new HashSet<>();
         safe.add(ctx.getPackageName());
-        safe.add("com.android.settings");
         safe.add("com.android.systemui");
         safe.add("com.android.phone");
         safe.add("com.android.incallui");
@@ -90,6 +90,58 @@ public final class UsageTracker {
             }
         } catch (Throwable ignored) {}
         return safe;
+    }
+
+    public static Set<String> getOtherLauncherPackages(Context ctx) {
+        Set<String> out = new HashSet<>();
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(homeIntent, 0);
+            String selfPkg = ctx.getPackageName();
+            for (ResolveInfo ri : resolved) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg != null && !pkg.equals(selfPkg) && !"com.android.settings".equals(pkg)) {
+                    out.add(pkg);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public static ComponentName getStockLauncherComponent(Context ctx) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (resolved == null || resolved.isEmpty()) {
+                resolved = pm.queryIntentActivities(homeIntent, 0);
+            }
+            String selfPkg = ctx.getPackageName();
+            for (ResolveInfo ri : resolved) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg != null && !pkg.equals(selfPkg) && !"com.android.settings".equals(pkg)) {
+                    return new ComponentName(pkg, ri.activityInfo.name);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static boolean isDefaultHomeLauncher(Context ctx) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null && ctx.getPackageName().equals(ri.activityInfo.packageName);
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     public static List<AppItem> getInstalledLaunchableApps(Context ctx) {

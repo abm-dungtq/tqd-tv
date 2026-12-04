@@ -3,6 +3,7 @@ package com.tqd.kidsphone;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -18,14 +19,12 @@ import android.os.CountDownTimer;
 import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -39,9 +38,11 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Transparent Kids Home Launcher & Parental Status Screen with Parent-Configurable Kids Tools.
+ * Persistent Kids Home Launcher & Parental Mode Switcher for Android Phones.
  */
 public final class MainActivity extends Activity {
+
+    public static final String EXTRA_ENTER_KIDS_MODE = "enter_kids_mode";
 
     private DeviceStore store;
     private TextView headerSubView;
@@ -52,6 +53,7 @@ public final class MainActivity extends Activity {
     private LinearLayout permsCard;
     private Button btnUsagePerm;
     private Button btnOverlayPerm;
+    private Button btnDefaultHomePerm;
     private LinearLayout toolsCard;
     private LinearLayout toolsContainer;
     private LinearLayout rewardsCard;
@@ -69,6 +71,8 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new DeviceStore(this);
+        if (handleLaunchIntent(getIntent())) return;
+
         buildContentView();
         startGuardService();
 
@@ -80,8 +84,61 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (!handleLaunchIntent(intent)) {
+            refreshUi();
+        }
+    }
+
+    private boolean handleLaunchIntent(Intent intent) {
+        boolean forceKids = intent != null && intent.getBooleanExtra(EXTRA_ENTER_KIDS_MODE, false);
+        boolean fromAppIcon = intent != null
+                && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                && !intent.hasCategory(Intent.CATEGORY_HOME);
+        boolean fromHomeKey = intent != null && intent.hasCategory(Intent.CATEGORY_HOME);
+
+        if (forceKids || (fromAppIcon && store.isParentMode())) {
+            store.setParentMode(false);
+            Intent ki = new Intent(this, KidsGuardService.class);
+            ki.setAction(KidsGuardService.ACTION_ENTER_KIDS_MODE);
+            startGuardServiceWithIntent(ki);
+            Toast.makeText(this, "🛡️ Đã bật Màn hình Trẻ em", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+
+        if (store.isParentMode() && fromHomeKey) {
+            ComponentName stock = UsageTracker.getStockLauncherComponent(this);
+            if (stock != null) {
+                try {
+                    Intent hi = new Intent(Intent.ACTION_MAIN);
+                    hi.addCategory(Intent.CATEGORY_HOME);
+                    hi.setComponent(stock);
+                    hi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    startActivity(hi);
+                    finish();
+                    return true;
+                } catch (Throwable ignored) {}
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (store != null && store.isPaired() && !store.isParentMode()) {
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (store.isParentMode() && getIntent() != null && getIntent().hasCategory(Intent.CATEGORY_HOME)) {
+            if (handleLaunchIntent(getIntent())) return;
+        }
         IntentFilter f = new IntentFilter(KidsGuardService.ACTION_UPDATE_UI);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(uiReceiver, f, Context.RECEIVER_NOT_EXPORTED);
@@ -148,7 +205,7 @@ public final class MainActivity extends Activity {
 
         topRow.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button parentBtn = makeBtn("🔐 Phụ huynh", "#1E293B", v -> showParentPinPrompt());
+        Button parentBtn = makeBtn("🔐 Màn Bố Mẹ", "#1E293B", v -> showParentPinPrompt());
         topRow.addView(parentBtn);
         root.addView(topRow);
 
@@ -199,12 +256,12 @@ public final class MainActivity extends Activity {
         statusCard.addView(quickRow, qrLp);
         root.addView(statusCard, scLp);
 
-        // Permissions Setup Card (auto-hidden when granted)
+        // Permissions & Default Home Setup Card (auto-hidden when all 3 are configured)
         permsCard = makeCard("#2E1010", "#EF4444");
         LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pcLp.topMargin = dp(12);
         TextView permHead = new TextView(this);
-        permHead.setText("⚙️ Cần cấp 2 quyền để giới hạn giờ dùng chính xác");
+        permHead.setText("⚙️ Hoàn tất thiết lập bảo vệ Màn hình Trẻ em");
         permHead.setTextColor(Color.parseColor("#FCA5A5"));
         permHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         permHead.setTypeface(Typeface.DEFAULT_BOLD);
@@ -227,6 +284,17 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         opLp.topMargin = dp(8);
         permsCard.addView(btnOverlayPerm, opLp);
+
+        btnDefaultHomePerm = makeBtn("3. Đặt làm Màn hình chính mặc định", "#B91C1C", v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            } catch (Throwable e) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
+        });
+        LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hpLp.topMargin = dp(8);
+        permsCard.addView(btnDefaultHomePerm, hpLp);
         root.addView(permsCard, pcLp);
 
         // Configurable Kids Tools Card
@@ -307,9 +375,11 @@ public final class MainActivity extends Activity {
 
         boolean hasUsage = UsageTracker.hasUsageAccess(this);
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
-        permsCard.setVisibility((hasUsage && hasOverlay) ? View.GONE : View.VISIBLE);
+        boolean isDefaultHome = UsageTracker.isDefaultHomeLauncher(this);
+        permsCard.setVisibility((hasUsage && hasOverlay && isDefaultHome) ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
+        btnDefaultHomePerm.setVisibility(isDefaultHome ? View.GONE : View.VISIBLE);
 
         populateToolsSection();
 
@@ -583,53 +653,115 @@ public final class MainActivity extends Activity {
     }
 
     private void showParentPinPrompt() {
-        EditText inp = new EditText(this);
-        inp.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        inp.setHint("Nhập mã PIN 4–6 số (mặc định 1601)");
-        new AlertDialog.Builder(this)
-                .setTitle("🔐 Xác nhận Phụ huynh")
-                .setView(inp)
-                .setPositiveButton("Mở cài đặt", (d, w) -> {
-                    if (inp.getText().toString().trim().equals(store.getPinCode())) {
-                        showParentMenuDialog();
-                    } else {
-                        Toast.makeText(this, "❌ Mã PIN không đúng! (PIN đồng bộ theo tài khoản tv.tqd.me)", Toast.LENGTH_LONG).show();
-                    }
-                })
+        final StringBuilder entered = new StringBuilder();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(14), dp(16), dp(12));
+        box.setBackgroundColor(Color.parseColor("#0F172A"));
+
+        TextView dotsTv = new TextView(this);
+        dotsTv.setText("○  ○  ○  ○");
+        dotsTv.setTextColor(Color.WHITE);
+        dotsTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        dotsTv.setGravity(Gravity.CENTER);
+        dotsTv.setPadding(0, dp(4), 0, dp(4));
+        box.addView(dotsTv);
+
+        TextView errTv = new TextView(this);
+        errTv.setText("Nhập mã PIN để chuyển về Màn hình Bố Mẹ");
+        errTv.setTextColor(Color.parseColor("#94A3B8"));
+        errTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        errTv.setGravity(Gravity.CENTER);
+        errTv.setPadding(0, 0, 0, dp(10));
+        box.addView(errTv);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("🔐 Về Màn hình Bố Mẹ")
+                .setView(box)
                 .setNegativeButton("Hủy", null)
-                .show();
+                .create();
+
+        Runnable refreshDots = () -> {
+            StringBuilder sb = new StringBuilder();
+            int len = Math.max(Math.max(4, store.getPinCode().length()), entered.length());
+            for (int i = 0; i < len; i++) {
+                if (i > 0) sb.append("  ");
+                sb.append(i < entered.length() ? "●" : "○");
+            }
+            dotsTv.setText(sb.toString());
+        };
+
+        Runnable checkPin = () -> {
+            if (entered.toString().equals(store.getPinCode())) {
+                dlg.dismiss();
+                switchToParentHome();
+            }
+        };
+
+        String[][] rows = {
+                {"1", "2", "3"},
+                {"4", "5", "6"},
+                {"7", "8", "9"},
+                {"⌫", "0", "✓"}
+        };
+        for (String[] rKeys : rows) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(6);
+            for (String k : rKeys) {
+                Button kb = new Button(this);
+                kb.setText(k);
+                kb.setContentDescription("DLG_PIN_" + k);
+                kb.setTextColor(Color.WHITE);
+                kb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                kb.setTypeface(Typeface.DEFAULT_BOLD);
+                GradientDrawable bg = new GradientDrawable();
+                if ("✓".equals(k)) bg.setColor(Color.parseColor("#16A34A"));
+                else if ("⌫".equals(k)) bg.setColor(Color.parseColor("#7F1D1D"));
+                else bg.setColor(Color.parseColor("#1E293B"));
+                bg.setCornerRadius(dp(10));
+                kb.setBackground(bg);
+                kb.setOnClickListener(v -> {
+                    if ("⌫".equals(k)) {
+                        if (entered.length() > 0) entered.deleteCharAt(entered.length() - 1);
+                        refreshDots.run();
+                    } else if ("✓".equals(k)) {
+                        if (entered.toString().equals(store.getPinCode())) {
+                            dlg.dismiss();
+                            switchToParentHome();
+                        } else {
+                            int cnt = entered.length();
+                            entered.setLength(0);
+                            refreshDots.run();
+                            errTv.setText("❌ Sai mã PIN (" + cnt + " số). Thử lại!");
+                            errTv.setTextColor(Color.parseColor("#FCA5A5"));
+                        }
+                    } else if (entered.length() < 6) {
+                        entered.append(k);
+                        refreshDots.run();
+                        errTv.setText("Đã nhập " + entered.length() + " số...");
+                        errTv.setTextColor(Color.parseColor("#93C5FD"));
+                        checkPin.run();
+                    }
+                });
+                LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, dp(50), 1f);
+                klp.setMargins(dp(4), 0, dp(4), 0);
+                row.addView(kb, klp);
+            }
+            box.addView(row, rlp);
+        }
+        dlg.show();
     }
 
-    private void showParentMenuDialog() {
-        String info = "ID thiết bị: " + store.getDeviceId()
-                + "\nMã ghép nối: " + store.getPairingCode()
-                + "\nĐã ghép: " + (store.isPaired() ? store.getOwnerName() : "Chưa")
-                + "\nPIN hiện tại: " + store.getPinCode();
-        String[] actions = {
-                "🔄 Đồng bộ cấu hình ngay",
-                "🏠 Đổi Màn hình chính mặc định (Thoát chế độ Trẻ em)",
-                "⚙️ Mở Cài đặt Android"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("⚙️ Cài đặt Phụ huynh")
-                .setItems(actions, (d, idx) -> {
-                    if (idx == 0) {
-                        Intent si = new Intent(this, KidsGuardService.class);
-                        si.setAction(KidsGuardService.ACTION_SYNC_NOW);
-                        startGuardServiceWithIntent(si);
-                    } else if (idx == 1) {
-                        try {
-                            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-                        } catch (Throwable e) {
-                            startActivity(new Intent(Settings.ACTION_SETTINGS));
-                        }
-                    } else {
-                        startActivity(new Intent(Settings.ACTION_SETTINGS));
-                    }
-                })
-                .setNegativeButton("Xem thông tin máy", (d, w) ->
-                        new AlertDialog.Builder(this).setTitle("Thông tin TQD KidGuard").setMessage(info).setPositiveButton("OK", null).show())
-                .show();
+    private void switchToParentHome() {
+        store.setParentMode(true);
+        Intent pi = new Intent(this, KidsGuardService.class);
+        pi.setAction(KidsGuardService.ACTION_ENTER_PARENT_MODE);
+        startGuardServiceWithIntent(pi);
+        Toast.makeText(this, "👨‍👩‍👧 Đã về Màn hình Bố Mẹ! Chạm thông báo TQD KidGuard để bật lại Chế độ Trẻ em.", Toast.LENGTH_LONG).show();
+        finish();
     }
 
     private LinearLayout makeCard(String fillHex, String strokeHex) {

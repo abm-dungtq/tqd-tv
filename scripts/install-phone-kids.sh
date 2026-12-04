@@ -29,6 +29,9 @@ echo "🔐 Đang cấp quyền Thống kê sử dụng (GET_USAGE_STATS) & Hiể
 adb -s "$SERIAL" shell appops set com.tqd.kidsphone GET_USAGE_STATS allow || true
 adb -s "$SERIAL" shell appops set com.tqd.kidsphone SYSTEM_ALERT_WINDOW allow || true
 
+echo "🏠 Đặt TQD KidGuard làm Màn hình chính mặc định..."
+adb -s "$SERIAL" shell cmd package set-home-activity com.tqd.kidsphone/.MainActivity || true
+
 echo "🚀 Đang mở ứng dụng TQD KidGuard..."
-adb -s "$SERIAL" shell am start -n com.tqd.kidsphone/.MainActivity
+adb -s "$SERIAL" shell am start -n com.tqd.kidsphone/.MainActivity --ez enter_kids_mode true
 echo "✅ Hoàn tất! Nhập mã 6 số hiển thị trên màn hình vào https://tv.tqd.me để kết nối."

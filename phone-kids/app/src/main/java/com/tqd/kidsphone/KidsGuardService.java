@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -24,12 +25,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Transparent foreground service synchronizing policy, usage durations, and parent commands with https://tv.tqd.me.
+ * Transparent foreground service synchronizing policy, usage durations, and parent commands with https://tv.tqd.me,
+ * while keeping the Kids Home Screen active until unlocked via parent PIN or remote Parent Mode.
  */
 public final class KidsGuardService extends Service {
 
     public static final String ACTION_SYNC_NOW = "com.tqd.kidsphone.SYNC_NOW";
     public static final String ACTION_TEST_LOCK = "com.tqd.kidsphone.TEST_LOCK";
+    public static final String ACTION_ENTER_KIDS_MODE = "com.tqd.kidsphone.ENTER_KIDS_MODE";
+    public static final String ACTION_ENTER_PARENT_MODE = "com.tqd.kidsphone.ENTER_PARENT_MODE";
     public static final String ACTION_UPDATE_UI = "com.tqd.kidsphone.UI_UPDATED";
     private static final String CHANNEL_ID = "tqd_kids_guard_channel";
     private static final int NOTIF_ID = 3001;
@@ -41,6 +45,8 @@ public final class KidsGuardService extends Service {
 
     private volatile boolean running = false;
     private volatile long lastSyncCallMs = 0L;
+    private volatile long lastUsageCollectMs = 0L;
+    private volatile long lastBringHomeMs = 0L;
     private volatile long continuousActiveMs = 0L;
     private volatile long lastTickMs = 0L;
     private volatile long lastEyeCareBannerMs = 0L;
@@ -56,7 +62,7 @@ public final class KidsGuardService extends Service {
                 lastSyncCallMs = now;
                 triggerSyncAsync();
             }
-            mainHandler.postDelayed(this, 1500L);
+            mainHandler.postDelayed(this, 700L);
         }
     };
 
@@ -90,12 +96,20 @@ public final class KidsGuardService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_SYNC_NOW.equals(intent.getAction())) {
-            triggerSyncAsync();
-        } else if (intent != null && ACTION_TEST_LOCK.equals(intent.getAction())) {
-            store.setTempUnlockUntilMs(0L);
-            store.setManualLocked(true, "Kiểm tra màn hình khóa PIN phụ huynh");
-            evaluateState();
+        if (intent != null) {
+            String act = intent.getAction();
+            if (ACTION_SYNC_NOW.equals(act)) {
+                triggerSyncAsync();
+            } else if (ACTION_TEST_LOCK.equals(act)) {
+                store.setParentMode(false);
+                store.setTempUnlockUntilMs(0L);
+                store.setManualLocked(true, "Kiểm tra màn hình khóa PIN phụ huynh");
+                evaluateState();
+            } else if (ACTION_ENTER_KIDS_MODE.equals(act)) {
+                enterKidsModeNow(false);
+            } else if (ACTION_ENTER_PARENT_MODE.equals(act)) {
+                enterParentModeNow(true);
+            }
         }
         return START_STICKY;
     }
@@ -115,6 +129,48 @@ public final class KidsGuardService extends Service {
         return null;
     }
 
+    private void enterKidsModeNow(boolean bringHome) {
+        store.setParentMode(false);
+        updateNotification();
+        notifyUiUpdated();
+        if (bringHome) bringKidsHomeToFront();
+        triggerSyncAsync();
+    }
+
+    private void enterParentModeNow(boolean launchStockHome) {
+        store.setParentMode(true);
+        store.setManualLocked(false, "");
+        store.setCountdownEndMs(0L);
+        overlay.hideLock();
+        updateNotification();
+        notifyUiUpdated();
+        if (launchStockHome) {
+            ComponentName stock = UsageTracker.getStockLauncherComponent(this);
+            if (stock != null) {
+                try {
+                    Intent hi = new Intent(Intent.ACTION_MAIN);
+                    hi.addCategory(Intent.CATEGORY_HOME);
+                    hi.setComponent(stock);
+                    hi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    startActivity(hi);
+                } catch (Throwable ignored) {}
+            }
+        }
+        triggerSyncAsync();
+    }
+
+    private void bringKidsHomeToFront() {
+        long now = System.currentTimeMillis();
+        if (now - lastBringHomeMs < 900L) return;
+        lastBringHomeMs = now;
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Throwable ignored) {}
+    }
+
     private void ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -124,31 +180,47 @@ public final class KidsGuardService extends Service {
                         "TQD KidGuard Trạng thái",
                         NotificationManager.IMPORTANCE_LOW
                 );
-                ch.setDescription("Hiển thị thời gian sử dụng còn lại và đồng bộ với phụ huynh");
+                ch.setDescription("Hiển thị chế độ Trẻ em/Bố Mẹ và thời gian còn lại");
                 nm.createNotificationChannel(ch);
             }
         }
     }
 
     private Notification buildNotification() {
+        boolean parentMode = store.isParentMode();
         Intent openIntent = new Intent(this, MainActivity.class);
+        if (parentMode) {
+            openIntent.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);
+        }
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(
                 this,
-                0,
+                parentMode ? 1 : 0,
                 openIntent,
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                        : PendingIntent.FLAG_UPDATE_CURRENT
         );
-        int limit = store.getDailyLimitMin() + store.getBonusTodayMin();
-        int used = store.getUsedTodayMin();
-        int rem = Math.max(0, limit - used);
-        String text = store.isPaired()
-                ? ("Còn lại " + rem + "/" + limit + " phút hôm nay • Đã kết nối " + store.getOwnerName())
-                : ("Chưa ghép nối • Mã của máy: " + store.getPairingCode());
+
+        String title;
+        String text;
+        if (parentMode) {
+            title = "👨‍👩‍👧 Đang ở Màn hình Bố Mẹ";
+            text = "Chạm vào đây để bật lại Màn hình Trẻ em";
+        } else {
+            title = "🛡️ TQD KidGuard — Màn hình Trẻ em";
+            int limit = store.getDailyLimitMin() + store.getBonusTodayMin();
+            int used = store.getUsedTodayMin();
+            int rem = Math.max(0, limit - used);
+            text = store.isPaired()
+                    ? ("Còn lại " + rem + "/" + limit + " phút hôm nay • " + store.getOwnerName())
+                    : ("Chưa ghép nối • Mã của máy: " + store.getPairingCode());
+        }
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        b.setContentTitle("TQD KidGuard đang bảo vệ")
+        b.setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setOngoing(true)
@@ -183,23 +255,31 @@ public final class KidsGuardService extends Service {
         return -1;
     }
 
+    private static boolean isSettingsOrInstaller(String pkg) {
+        return "com.android.settings".equals(pkg)
+                || "com.google.android.packageinstaller".equals(pkg)
+                || "com.android.packageinstaller".equals(pkg);
+    }
+
     private void evaluateState() {
         long now = System.currentTimeMillis();
         long delta = Math.max(0L, Math.min(5000L, now - lastTickMs));
         lastTickMs = now;
 
-        UsageTracker.DailySummary summary = UsageTracker.collectDailyUsage(this);
-        if (summary.totalMinutes > 0 || !UsageTracker.hasUsageAccess(this)) {
-            store.setUsedTodayMin(summary.totalMinutes);
+        if (now - lastUsageCollectMs >= 10000L) {
+            lastUsageCollectMs = now;
+            UsageTracker.DailySummary summary = UsageTracker.collectDailyUsage(this);
+            if (summary.totalMinutes > 0 || !UsageTracker.hasUsageAccess(this)) {
+                store.setUsedTodayMin(summary.totalMinutes);
+            }
         }
 
-        // Only enforce lock rules when paired AND parent subscription is active
-        if (!store.isPaired() || !store.isSubscriptionActive()) {
+        // Only enforce when paired AND parent subscription is active AND not in Parent Mode
+        if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) {
             overlay.hideLock();
             return;
         }
 
-        // Countdown expiry check
         long cdEnd = store.getCountdownEndMs();
         if (cdEnd > 0L && now >= cdEnd) {
             store.setCountdownEndMs(0L);
@@ -210,7 +290,7 @@ public final class KidsGuardService extends Service {
         String fgPkg = UsageTracker.getForegroundPackage(this);
         Set<String> safePkgs = UsageTracker.getAlwaysAllowedSystemPackages(this);
 
-        // Eye-care 20-20-20 reminder while using other apps
+        // Eye-care 20-20-20 reminder while using allowed apps
         if (!fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !overlay.isLockVisible() && store.isEyeCareEnabled()) {
             continuousActiveMs += delta;
             long eyeMs = store.getEyeCareIntervalMin() * 60000L;
@@ -234,6 +314,19 @@ public final class KidsGuardService extends Service {
             return;
         }
 
+        // Always keep Kids Home active — prevent switching to stock Home launcher without parent PIN
+        if (!fgPkg.isEmpty() && UsageTracker.getOtherLauncherPackages(this).contains(fgPkg)) {
+            overlay.hideLock();
+            bringKidsHomeToFront();
+            return;
+        }
+
+        // Protect Android Settings & Package Installer with Parent PIN during Kids Mode
+        if (!fgPkg.isEmpty() && isSettingsOrInstaller(fgPkg) && UsageTracker.canDrawOverlays(this) && UsageTracker.hasUsageAccess(this)) {
+            overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", fgPkg, "Cài đặt hệ thống");
+            return;
+        }
+
         if (!tempUnlocked && store.isCurrentlyBedtime()) {
             overlay.showLock("🌙 Đang trong giờ đi ngủ", "", "");
             return;
@@ -245,7 +338,7 @@ public final class KidsGuardService extends Service {
             return;
         }
 
-        if (!tempUnlocked && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !fgPkg.contains("launcher")) {
+        if (!tempUnlocked && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg)) {
             boolean allowedByTool = (store.isToolEnabled("calculator", true) && fgPkg.contains("calculator"))
                     || (store.isToolEnabled("camera", false) && fgPkg.contains("camera"))
                     || (store.isToolEnabled("clock", true) && (fgPkg.contains("deskclock") || fgPkg.contains("clock")));
@@ -292,7 +385,7 @@ public final class KidsGuardService extends Service {
             store.setLastSyncAtMs(System.currentTimeMillis());
             store.setPaired(nowPaired);
             if (!wasPaired && nowPaired) {
-                // 15-minute setup grace period when newly paired so prior daily usage doesn't immediately lock
+                store.setParentMode(false);
                 store.setTempUnlockUntilMs(System.currentTimeMillis() + 15 * 60000L);
             }
             store.setOwnerName(res.optString("ownerName", "Bố Mẹ"));
@@ -341,6 +434,7 @@ public final class KidsGuardService extends Service {
 
         switch (type) {
             case "lock":
+                store.setParentMode(false);
                 store.setTempUnlockUntilMs(0L);
                 store.setCountdownEndMs(0L);
                 store.setManualLocked(true, p.optString("message", "Bố mẹ đã khóa máy từ xa"));
@@ -352,6 +446,20 @@ public final class KidsGuardService extends Service {
                 store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
                 overlay.hideLock();
                 overlay.showBanner("🔓 Bố mẹ đã mở khóa!", p.optString("message", "Con có thể sử dụng máy lại rồi."), "#166534", 5000L);
+                break;
+
+            case "enter_kids_mode":
+                mainHandler.post(() -> {
+                    enterKidsModeNow(true);
+                    overlay.showBanner("🛡️ Đã bật Màn hình Trẻ em", "Máy đã chuyển về chế độ Trẻ em.", "#1D4ED8", 4000L);
+                });
+                break;
+
+            case "enter_parent_mode":
+                mainHandler.post(() -> {
+                    enterParentModeNow(true);
+                    overlay.showBanner("👨‍👩‍👧 Đã bật Màn hình Bố Mẹ", "Bố mẹ có thể dùng điện thoại bình thường.", "#166534", 4500L);
+                });
                 break;
 
             case "grant_time": {

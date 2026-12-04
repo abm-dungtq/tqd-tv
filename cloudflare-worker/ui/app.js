@@ -300,14 +300,29 @@ function renderActiveDeviceState() {
 
   document.getElementById("devStatusHeading").textContent = (dev.deviceType === "tv" ? "📺 " : (dev.deviceType === "phone" ? "📲 " : "📱 ")) + (dev.deviceName || dev.model);
 
-  const locked = st.parental ? !!st.parental.locked : !!dev.isLocked;
-  const badge = document.getElementById("devStateBadge");
-  badge.className = "pill " + (locked ? "danger" : (online ? "ok" : "warn"));
-  badge.textContent = locked ? "🔒 Đang khóa" : (online ? "🟢 Đang hoạt động" : "⚪ Chờ đồng bộ");
-
   const rt = dev.runtime || {};
+  const locked = st.parental ? !!st.parental.locked : !!dev.isLocked;
+  const inParentMode = !!rt.parentMode;
+  const badge = document.getElementById("devStateBadge");
+  if (locked) {
+    badge.className = "pill danger";
+    badge.textContent = "🔒 Đang khóa";
+  } else if (inParentMode) {
+    badge.className = "pill warn";
+    badge.textContent = "👨‍👩‍👧 Màn hình Bố Mẹ";
+  } else if (online) {
+    badge.className = "pill ok";
+    badge.textContent = "🛡️ Màn hình Trẻ em";
+  } else {
+    badge.className = "pill warn";
+    badge.textContent = "⚪ Chờ đồng bộ";
+  }
+
+  const modeRow = document.getElementById("phoneModeRow");
+  if (modeRow) modeRow.classList.toggle("hidden", isTv);
+
   const np = st.nowPlaying || {};
-  const curTitle = np.title || rt.currentAppLabel || rt.currentApp || (locked ? "Máy đang ở màn hình khóa" : "Đang ở màn hình chính");
+  const curTitle = np.title || rt.currentAppLabel || rt.currentApp || (locked ? "Máy đang ở màn hình khóa" : (inParentMode ? "Đang dùng giao diện Bố Mẹ" : "Đang ở Màn hình Trẻ em"));
   document.getElementById("nowPlayingTitle").textContent = curTitle;
   document.getElementById("nowPlayingSub").textContent = "Mã ghép: " + (dev.pairingCode || "--") + " • PIN: " + (dev.pinCode || "1601") + (np.appLabel ? (" • App: " + np.appLabel) : "");
 
@@ -371,6 +386,8 @@ async function quickCommand(commandType, minutes) {
   if (commandType === "lock") { dev.isLocked = true; showToast("🔒 Đã gửi lệnh khóa màn hình!"); }
   else if (commandType === "unlock") { dev.isLocked = false; showToast("🔓 Đã gửi lệnh mở khóa!"); }
   else if (commandType === "grant_time") { dev.isLocked = false; showToast("➕ Đã thưởng thêm +" + minutes + " phút!"); }
+  else if (commandType === "enter_kids_mode") { dev.runtime = { ...(dev.runtime || {}), parentMode: false }; showToast("🛡️ Đã gửi lệnh bật Màn hình Trẻ em!"); }
+  else if (commandType === "enter_parent_mode") { dev.runtime = { ...(dev.runtime || {}), parentMode: true }; dev.isLocked = false; showToast("👨‍👩‍👧 Đã gửi lệnh chuyển về Màn hình Bố Mẹ!"); }
   renderActiveDeviceState();
 }
 
