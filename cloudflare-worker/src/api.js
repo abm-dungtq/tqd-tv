@@ -1,0 +1,1446 @@
+// TQD KidGuard v3.0 — Cloudflare Worker API & Routing
+
+const DAY_MS = 86400 * 1000;
+const TRIAL_DAYS = 7;
+
+const PLAN_META = {
+  "30d": { days: 30, maxDevices: 5, label: "Gói 1 Tháng (30 ngày)" },
+  "90d": { days: 90, maxDevices: 5, label: "Gói 3 Tháng (90 ngày)" },
+  "365d": { days: 365, maxDevices: 10, label: "Gói 1 Năm (365 ngày)" },
+  "lifetime": { days: -1, maxDevices: 15, label: "Gói Vĩnh Viễn" }
+};
+
+const MANIFEST_JSON = JSON.stringify({
+  name: "TQD KidGuard — Quản Lý Thiết Bị Gia Đình",
+  short_name: "TQD KidGuard",
+  start_url: "/",
+  display: "standalone",
+  background_color: "#0b0f1a",
+  theme_color: "#0b0f1a",
+  lang: "vi",
+  icons: [
+    { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any maskable" }
+  ]
+}, null, 2);
+
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#0b0f1a"/>
+  <path d="M64 16L104 32V61C104 86 87 106 64 114C41 106 24 86 24 61V32L64 16Z" fill="url(#g)"/>
+  <path d="M54 49L82 64L54 79V49Z" fill="#ffffff"/>
+</svg>`;
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-TV-Remote, X-Device-Token"
+};
+
+function jsonResp(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...CORS_HEADERS
+    }
+  });
+}
+
+function toHex(uint8) {
+  return Array.from(uint8).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(hex) {
+  const clean = String(hex || "").trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualStr(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function sha256Hex(input) {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return toHex(new Uint8Array(digest));
+}
+
+async function hashPassword(password) {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMat = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    keyMat,
+    256
+  );
+  return "pbkdf2$" + toHex(salt) + "$" + toHex(new Uint8Array(bits));
+}
+
+async function verifyPassword(username, password, storedHash) {
+  const stored = String(storedHash || "");
+  if (stored.startsWith("pbkdf2$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 3) return { ok: false, upgradeHash: null };
+    const salt = fromHex(parts[1]);
+    const expectedHex = parts[2];
+    const keyMat = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+      keyMat,
+      256
+    );
+    const actualHex = toHex(new Uint8Array(bits));
+    return { ok: timingSafeEqualStr(actualHex, expectedHex), upgradeHash: null };
+  }
+  const legacyHash = await sha256Hex("tqd_salt_v1:" + username + ":" + password);
+  if (timingSafeEqualStr(legacyHash, stored)) {
+    const upgradeHash = await hashPassword(password);
+    return { ok: true, upgradeHash };
+  }
+  return { ok: false, upgradeHash: null };
+}
+
+function randomToken() {
+  const arr = new Uint8Array(24);
+  crypto.getRandomValues(arr);
+  return toHex(arr);
+}
+
+function generateLicenseKeyString() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < 12; i++) {
+    if (i > 0 && i % 4 === 0) out += "-";
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return "TQD-" + out;
+}
+
+function deterministicCode(deviceId) {
+  if (deviceId === "50a009620752") return "500962";
+  if (deviceId === "tablet01") return "160101";
+  let hash = 2166136261;
+  for (let i = 0; i < deviceId.length; i++) {
+    hash ^= deviceId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) & 0x7fffffff;
+  }
+  const num = 100000 + (hash % 900000);
+  return String(num).padStart(6, "0");
+}
+
+function safeJsonParse(raw, fallback) {
+  try {
+    if (!raw) return fallback;
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function defaultPolicy() {
+  return {
+    allowedPackages: [],
+    blockedPackages: [],
+    bedtimeWeekdayEnabled: false,
+    bedtimeWeekdayStart: "21:30",
+    bedtimeWeekdayEnd: "06:30",
+    bedtimeWeekendEnabled: false,
+    bedtimeWeekendStart: "22:30",
+    bedtimeWeekendEnd: "07:00",
+    eyeCareEnabled: true,
+    eyeCareIntervalMin: 20,
+    strictWhitelist: false
+  };
+}
+
+function computeSubscription(userRow, now = Date.now()) {
+  if (!userRow) {
+    return { status: "expired", active: false, lifetime: false, daysLeft: 0, hoursLeft: 0, maxDevices: 0, label: "Chưa đăng nhập" };
+  }
+  if (userRow.role === "admin") {
+    return {
+      status: "admin",
+      active: true,
+      lifetime: true,
+      expiresAt: -1,
+      daysLeft: 9999,
+      hoursLeft: 99999,
+      maxDevices: 50,
+      activeKey: userRow.active_license_key || "ADMIN",
+      label: "Quản trị viên (Vĩnh viễn)"
+    };
+  }
+  const licExp = Number(userRow.license_expires_at || 0);
+  const trialExp = Number(userRow.trial_ends_at || 0);
+  if (licExp === -1) {
+    return {
+      status: "active",
+      active: true,
+      lifetime: true,
+      expiresAt: -1,
+      daysLeft: 9999,
+      hoursLeft: 99999,
+      maxDevices: 15,
+      activeKey: userRow.active_license_key || "",
+      label: "Bản quyền Vĩnh viễn"
+    };
+  }
+  if (licExp > now) {
+    const rem = licExp - now;
+    return {
+      status: "active",
+      active: true,
+      lifetime: false,
+      expiresAt: licExp,
+      daysLeft: Math.max(1, Math.ceil(rem / DAY_MS)),
+      hoursLeft: Math.max(1, Math.ceil(rem / 3600000)),
+      maxDevices: 10,
+      activeKey: userRow.active_license_key || "",
+      label: "Bản quyền đang hoạt động"
+    };
+  }
+  if (trialExp > now) {
+    const rem = trialExp - now;
+    return {
+      status: "trial",
+      active: true,
+      lifetime: false,
+      expiresAt: trialExp,
+      daysLeft: Math.max(1, Math.ceil(rem / DAY_MS)),
+      hoursLeft: Math.max(1, Math.ceil(rem / 3600000)),
+      maxDevices: 3,
+      activeKey: "",
+      label: "Dùng thử miễn phí 7 ngày"
+    };
+  }
+  return {
+    status: "expired",
+    active: false,
+    lifetime: false,
+    expiresAt: Math.max(trialExp, licExp),
+    daysLeft: 0,
+    hoursLeft: 0,
+    maxDevices: 0,
+    activeKey: userRow.active_license_key || "",
+    label: "Hết hạn dùng thử 7 ngày"
+  };
+}
+
+function sanitizeUser(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name || "Bố Mẹ",
+    defaultPin: row.default_pin || "1601",
+    email: row.email || "",
+    phone: row.phone || "",
+    role: row.role || "user",
+    hasTelegram: !!(row.telegram_bot_token && row.telegram_chat_id),
+    telegramChatId: row.telegram_chat_id || "",
+    createdAt: Number(row.created_at || 0)
+  };
+}
+
+function formatDayKey(ts = Date.now()) {
+  // Vietnam timezone UTC+7
+  const d = new Date(ts + 7 * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+let dbInitialized = false;
+async function ensureDb(db) {
+  if (!db || dbInitialized) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT 'Bố Mẹ',
+      default_pin TEXT NOT NULL DEFAULT '1601',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'user',
+      plan_status TEXT NOT NULL DEFAULT 'trial',
+      trial_started_at INTEGER NOT NULL DEFAULT 0,
+      trial_ends_at INTEGER NOT NULL DEFAULT 0,
+      license_expires_at INTEGER NOT NULL DEFAULT 0,
+      active_license_key TEXT NOT NULL DEFAULT '',
+      telegram_bot_token TEXT NOT NULL DEFAULT '',
+      telegram_chat_id TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS devices (
+      device_id TEXT PRIMARY KEY,
+      pairing_code TEXT NOT NULL UNIQUE,
+      owner_user_id INTEGER,
+      device_name TEXT NOT NULL,
+      device_type TEXT NOT NULL DEFAULT 'tablet',
+      app_flavor TEXT NOT NULL DEFAULT 'guard',
+      model TEXT NOT NULL DEFAULT '',
+      pin_code TEXT NOT NULL DEFAULT '1601',
+      device_token TEXT NOT NULL DEFAULT '',
+      battery_level INTEGER NOT NULL DEFAULT -1,
+      is_locked INTEGER NOT NULL DEFAULT 0,
+      daily_limit_min INTEGER NOT NULL DEFAULT 120,
+      used_today_min INTEGER NOT NULL DEFAULT 0,
+      policy_json TEXT NOT NULL DEFAULT '{}',
+      runtime_json TEXT NOT NULL DEFAULT '{}',
+      last_seen_at INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS license_keys (
+      license_key TEXT PRIMARY KEY,
+      plan_type TEXT NOT NULL DEFAULT '30d',
+      duration_days INTEGER NOT NULL DEFAULT 30,
+      max_devices INTEGER NOT NULL DEFAULT 5,
+      status TEXT NOT NULL DEFAULT 'unused',
+      used_by_user_id INTEGER,
+      used_at INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT 'admin',
+      note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS access_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL,
+      owner_user_id INTEGER NOT NULL,
+      request_type TEXT NOT NULL DEFAULT 'more_time',
+      package_name TEXT NOT NULL DEFAULT '',
+      app_label TEXT NOT NULL DEFAULT '',
+      requested_minutes INTEGER NOT NULL DEFAULT 15,
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      granted_minutes INTEGER NOT NULL DEFAULT 0,
+      parent_note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER NOT NULL DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS device_commands (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL,
+      command_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL,
+      delivered_at INTEGER NOT NULL DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS usage_daily (
+      device_id TEXT NOT NULL,
+      day_key TEXT NOT NULL,
+      package_name TEXT NOT NULL,
+      app_label TEXT NOT NULL DEFAULT '',
+      minutes INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (device_id, day_key, package_name)
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS rewards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_user_id INTEGER NOT NULL,
+      device_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      bonus_minutes INTEGER NOT NULL DEFAULT 15,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at INTEGER NOT NULL,
+      completed_at INTEGER NOT NULL DEFAULT 0
+    )`)
+  ]);
+
+  const migrations = [
+    "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
+    "ALTER TABLE users ADD COLUMN plan_status TEXT NOT NULL DEFAULT 'trial'",
+    "ALTER TABLE users ADD COLUMN trial_started_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN trial_ends_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN license_expires_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN active_license_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN telegram_bot_token TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE devices ADD COLUMN device_token TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE devices ADD COLUMN battery_level INTEGER NOT NULL DEFAULT -1",
+    "ALTER TABLE devices ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE devices ADD COLUMN daily_limit_min INTEGER NOT NULL DEFAULT 120",
+    "ALTER TABLE devices ADD COLUMN used_today_min INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE devices ADD COLUMN policy_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE devices ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{}'"
+  ];
+  for (const sql of migrations) {
+    try { await db.prepare(sql).run(); } catch (_) {}
+  }
+
+  const now = Date.now();
+  await db.batch([
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_devices_owner ON devices(owner_user_id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_devices_pairing ON devices(pairing_code)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_requests_owner_status ON access_requests(owner_user_id, status, created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_requests_dev ON access_requests(device_id, created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_commands_dev_status ON device_commands(device_id, status, id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_usage_dev_day ON usage_daily(device_id, day_key)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_rewards_owner ON rewards(owner_user_id, device_id)"),
+    db.prepare("UPDATE users SET trial_started_at = ?1, trial_ends_at = ?2, plan_status = 'trial' WHERE trial_ends_at = 0 AND license_expires_at = 0").bind(now, now + TRIAL_DAYS * DAY_MS),
+    db.prepare("UPDATE users SET role = 'admin', plan_status = 'admin' WHERE username IN ('dungtq', 'admin') AND role = 'user'"),
+    db.prepare(`INSERT OR IGNORE INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, last_seen_at, created_at)
+      VALUES ('50a009620752', '500962', NULL, 'Tivi Mi TV 4A', 'tv', 'launcher', 'Mi TV 4A', '1601', ?1, ?1)`).bind(now),
+    db.prepare(`INSERT OR IGNORE INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, last_seen_at, created_at)
+      VALUES ('tablet01', '160101', NULL, 'Máy Tính Bảng Fire HD 10', 'tablet', 'guard', 'Fire HD 10', '1601', ?1, ?1)`).bind(now)
+  ]);
+
+  dbInitialized = true;
+}
+
+async function listDevicesForUser(db, userId) {
+  const { results } = await db.prepare(
+    `SELECT device_id AS deviceId, pairing_code AS pairingCode, device_name AS deviceName,
+            device_type AS deviceType, app_flavor AS appFlavor, model, pin_code AS pinCode,
+            battery_level AS batteryLevel, is_locked AS isLocked,
+            daily_limit_min AS dailyLimitMin, used_today_min AS usedTodayMin,
+            policy_json AS policyJson, runtime_json AS runtimeJson,
+            last_seen_at AS lastSeenAt, created_at AS createdAt
+     FROM devices WHERE owner_user_id = ?1 ORDER BY created_at ASC`
+  ).bind(userId).all();
+  return (results || []).map(d => ({
+    deviceId: d.deviceId,
+    pairingCode: d.pairingCode,
+    deviceName: d.deviceName,
+    deviceType: d.deviceType,
+    appFlavor: d.appFlavor,
+    model: d.model,
+    pinCode: d.pinCode,
+    batteryLevel: Number(d.batteryLevel ?? -1),
+    isLocked: !!d.isLocked,
+    dailyLimitMin: Number(d.dailyLimitMin ?? 120),
+    usedTodayMin: Number(d.usedTodayMin ?? 0),
+    policy: { ...defaultPolicy(), ...safeJsonParse(d.policyJson, {}) },
+    runtime: safeJsonParse(d.runtimeJson, {}),
+    lastSeenAt: Number(d.lastSeenAt || 0),
+    createdAt: Number(d.createdAt || 0)
+  }));
+}
+
+async function getAuthenticatedSession(request, db) {
+  const auth = request.headers.get("Authorization") || "";
+  let token = "";
+  if (auth.startsWith("Bearer ")) {
+    token = auth.slice(7).trim();
+  } else {
+    const u = new URL(request.url);
+    token = (u.searchParams.get("token") || "").trim();
+  }
+  if (!token) return null;
+  const row = await db.prepare(
+    `SELECT u.*, s.expires_at AS session_expires_at
+     FROM sessions s JOIN users u ON s.user_id = u.id
+     WHERE s.token = ?1`
+  ).bind(token).first();
+  if (!row || Number(row.session_expires_at) < Date.now()) return null;
+  return { row, token };
+}
+
+async function verifyDeviceAuth(db, deviceId, deviceToken) {
+  const row = await db.prepare("SELECT * FROM devices WHERE device_id = ?1").bind(deviceId).first();
+  if (!row) return { ok: false, status: 404, error: "device_not_found" };
+  if (row.device_token && !timingSafeEqualStr(row.device_token, deviceToken)) {
+    return { ok: false, status: 401, error: "invalid_device_token" };
+  }
+  return { ok: true, row };
+}
+
+async function enqueueCommand(db, deviceId, commandType, payloadObj) {
+  const now = Date.now();
+  const res = await db.prepare(
+    "INSERT INTO device_commands (device_id, command_type, payload_json, status, created_at) VALUES (?1, ?2, ?3, 'pending', ?4)"
+  ).bind(deviceId, commandType, JSON.stringify(payloadObj || {}), now).run();
+  return res.meta.last_row_id;
+}
+
+async function sendTelegramAlert(botToken, chatId, text) {
+  if (!botToken || !chatId) return { ok: false, error: "missing_config" };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3500);
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: "HTML",
+        disable_web_page_preview: true
+      }),
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    const data = await resp.json();
+    return { ok: !!data.ok, description: data.description || "" };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    if (path === "/manifest.json") {
+      return new Response(MANIFEST_JSON, {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "public, max-age=3600" }
+      });
+    }
+    if (path === "/icon.svg") {
+      return new Response(ICON_SVG, {
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=86400" }
+      });
+    }
+    if (path === "/phone.apk" || path === "/tqd-kids-phone.apk" || path === "/download/phone-kids.apk") {
+      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-kids-phone.apk", 302);
+    }
+    if (path === "/tablet.apk" || path === "/apk" || path === "/tqd-tablet-guard.apk" || path === "/download/guard.apk") {
+      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tablet-guard.apk", 302);
+    }
+    if (path === "/tv.apk" || path === "/tqd-tv-launcher.apk" || path === "/download/tv-launcher.apk") {
+      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tv-launcher-android6.apk", 302);
+    }
+    if (path === "/huongdan.html" || path === "/huongdan" || path === "/guide") {
+      return new Response(HUONGDAN_PAGE, {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }
+      });
+    }
+
+    const db = env && env.tqd_parental_db;
+    if (path.startsWith("/api/") && db) {
+      try {
+        await ensureDb(db);
+        const now = Date.now();
+
+        // 1. POST /api/auth/register
+        if (path === "/api/auth/register" && request.method === "POST") {
+          const body = await request.json();
+          const username = String(body.username || "").trim().toLowerCase();
+          const password = String(body.password || "").trim();
+          const displayName = String(body.displayName || "Bố Mẹ").trim() || "Bố Mẹ";
+          const defaultPin = /^\d{4,6}$/.test(String(body.defaultPin || "").trim()) ? String(body.defaultPin).trim() : "1601";
+          const email = String(body.email || "").trim().slice(0, 120);
+          const phone = String(body.phone || "").trim().slice(0, 30);
+          const pairingCode = String(body.pairingCode || "").replace(/\D/g, "");
+
+          if (username.length < 3 || !/^[a-z0-9._-]+$/.test(username)) {
+            return jsonResp({ ok: false, error: "Tên đăng nhập tối thiểu 3 ký tự (chữ cái không dấu, số, ., _, -)" }, 400);
+          }
+          if (password.length < 4) {
+            return jsonResp({ ok: false, error: "Mật khẩu phải có ít nhất 4 ký tự" }, 400);
+          }
+
+          const existing = await db.prepare("SELECT id FROM users WHERE username = ?1").bind(username).first();
+          if (existing) {
+            return jsonResp({ ok: false, error: "Tên tài khoản này đã tồn tại, vui lòng đăng nhập hoặc chọn tên khác!" }, 409);
+          }
+
+          const countRow = await db.prepare("SELECT COUNT(*) AS cnt FROM users").first();
+          const isFirstUser = !countRow || Number(countRow.cnt) === 0;
+          const role = (isFirstUser || username === "dungtq" || username === "admin") ? "admin" : "user";
+          const trialEnd = now + TRIAL_DAYS * DAY_MS;
+          const planStatus = role === "admin" ? "admin" : "trial";
+          const passHash = await hashPassword(password);
+
+          const ins = await db.prepare(
+            `INSERT INTO users (username, password_hash, display_name, default_pin, email, phone, role, plan_status, trial_started_at, trial_ends_at, license_expires_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?9)`
+          ).bind(username, passHash, displayName, defaultPin, email, phone, role, planStatus, now, trialEnd).run();
+          const userId = ins.meta.last_row_id;
+
+          if (role === "admin") {
+            await db.prepare(
+              "UPDATE devices SET owner_user_id = ?1, pin_code = ?2 WHERE owner_user_id IS NULL AND device_id IN ('50a009620752', 'tablet01')"
+            ).bind(userId, defaultPin).run();
+          }
+
+          let pairedDevice = null;
+          if (pairingCode.length === 6) {
+            const devRow = await db.prepare("SELECT * FROM devices WHERE pairing_code = ?1").bind(pairingCode).first();
+            if (!devRow && body.fallbackDeviceId) {
+              const fbId = String(body.fallbackDeviceId).trim();
+              const fbType = ["tv", "tablet", "phone"].includes(body.fallbackDeviceType) ? body.fallbackDeviceType : "tablet";
+              const fbModel = String(body.fallbackModel || (fbType === "tv" ? "Android TV" : "Thiết bị Android")).trim();
+              const devTok = randomToken();
+              await db.prepare(
+                `INSERT OR IGNORE INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, device_token, last_seen_at, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'guard', ?6, ?7, ?8, ?9, ?9)`
+              ).bind(fbId, pairingCode, userId, fbModel, fbType, fbModel, defaultPin, devTok, now).run();
+            } else if (devRow) {
+              await db.prepare(
+                "UPDATE devices SET owner_user_id = ?1, pin_code = ?2, last_seen_at = ?3 WHERE pairing_code = ?4"
+              ).bind(userId, defaultPin, now, pairingCode).run();
+            }
+            pairedDevice = await db.prepare(
+              "SELECT device_id AS deviceId, pairing_code AS pairingCode, device_name AS deviceName, device_type AS deviceType, app_flavor AS appFlavor, model FROM devices WHERE pairing_code = ?1"
+            ).bind(pairingCode).first();
+          }
+
+          const token = randomToken();
+          await db.prepare(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)"
+          ).bind(token, userId, now, now + 90 * DAY_MS).run();
+
+          const userRow = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(userId).first();
+          const devices = await listDevicesForUser(db, userId);
+          return jsonResp({
+            ok: true,
+            token,
+            user: sanitizeUser(userRow),
+            subscription: computeSubscription(userRow, now),
+            pairedDevice,
+            devices
+          });
+        }
+
+        // 2. POST /api/auth/login
+        if (path === "/api/auth/login" && request.method === "POST") {
+          const body = await request.json();
+          const username = String(body.username || "").trim().toLowerCase();
+          const password = String(body.password || "").trim();
+
+          const userRow = await db.prepare("SELECT * FROM users WHERE username = ?1").bind(username).first();
+          if (!userRow) {
+            return jsonResp({ ok: false, error: "Sai tên đăng nhập hoặc mật khẩu!" }, 401);
+          }
+          const check = await verifyPassword(username, password, userRow.password_hash);
+          if (!check.ok) {
+            return jsonResp({ ok: false, error: "Sai tên đăng nhập hoặc mật khẩu!" }, 401);
+          }
+
+          const subscription = computeSubscription(userRow, now);
+          if (check.upgradeHash) {
+            await db.prepare("UPDATE users SET password_hash = ?1, plan_status = ?2 WHERE id = ?3")
+              .bind(check.upgradeHash, subscription.status, userRow.id).run();
+          } else if (userRow.plan_status !== subscription.status) {
+            await db.prepare("UPDATE users SET plan_status = ?1 WHERE id = ?2")
+              .bind(subscription.status, userRow.id).run();
+          }
+
+          const token = randomToken();
+          await db.prepare(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)"
+          ).bind(token, userRow.id, now, now + 90 * DAY_MS).run();
+
+          const devices = await listDevicesForUser(db, userRow.id);
+          return jsonResp({
+            ok: true,
+            token,
+            user: sanitizeUser(userRow),
+            subscription,
+            devices
+          });
+        }
+
+        // 3. POST /api/auth/logout
+        if (path === "/api/auth/logout" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (sess) {
+            await db.prepare("DELETE FROM sessions WHERE token = ?1").bind(sess.token).run();
+          }
+          return jsonResp({ ok: true });
+        }
+
+        // 4. GET /api/me
+        if (path === "/api/me" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const devices = await listDevicesForUser(db, sess.row.id);
+          return jsonResp({
+            ok: true,
+            user: sanitizeUser(sess.row),
+            subscription: computeSubscription(sess.row, now),
+            devices
+          });
+        }
+
+        // 5. POST /api/auth/change-password
+        if (path === "/api/auth/change-password" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+          const currentPassword = String(body.currentPassword || "").trim();
+          const newPassword = String(body.newPassword || "").trim();
+          if (newPassword.length < 4) {
+            return jsonResp({ ok: false, error: "Mật khẩu mới phải có ít nhất 4 ký tự" }, 400);
+          }
+          const check = await verifyPassword(sess.row.username, currentPassword, sess.row.password_hash);
+          if (!check.ok) {
+            return jsonResp({ ok: false, error: "Mật khẩu hiện tại không đúng!" }, 400);
+          }
+          const newHash = await hashPassword(newPassword);
+          await db.prepare("UPDATE users SET password_hash = ?1 WHERE id = ?2").bind(newHash, sess.row.id).run();
+          return jsonResp({ ok: true });
+        }
+
+        // 6. GET /api/license/status
+        if (path === "/api/license/status" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          return jsonResp({ ok: true, subscription: computeSubscription(sess.row, now) });
+        }
+
+        // 7. POST /api/license/activate
+        if (path === "/api/license/activate" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "Vui lòng đăng nhập lại!" }, 401);
+          const body = await request.json();
+          const key = String(body.licenseKey || "").trim().toUpperCase();
+          if (!key || key.length < 8) {
+            return jsonResp({ ok: false, error: "Vui lòng nhập mã Key kích hoạt hợp lệ!" }, 400);
+          }
+          if (Number(sess.row.license_expires_at) === -1 || sess.row.role === "admin") {
+            return jsonResp({ ok: false, error: "Tài khoản của bạn đã có bản quyền Vĩnh viễn!" }, 400);
+          }
+          const keyRow = await db.prepare("SELECT * FROM license_keys WHERE license_key = ?1").bind(key).first();
+          if (!keyRow) {
+            return jsonResp({ ok: false, error: "Mã Key không tồn tại. Vui lòng kiểm tra lại từng ký tự!" }, 404);
+          }
+          if (keyRow.status === "revoked") {
+            return jsonResp({ ok: false, error: "Mã Key này đã bị thu hồi!" }, 403);
+          }
+          if (keyRow.status !== "unused") {
+            return jsonResp({ ok: false, error: "Mã Key này đã được sử dụng!" }, 409);
+          }
+
+          const claim = await db.prepare(
+            "UPDATE license_keys SET status = 'used', used_by_user_id = ?1, used_at = ?2 WHERE license_key = ?3 AND status = 'unused'"
+          ).bind(sess.row.id, now, key).run();
+          if (!claim.meta || Number(claim.meta.changes || 0) !== 1) {
+            return jsonResp({ ok: false, error: "Mã Key này vừa được sử dụng!" }, 409);
+          }
+
+          const days = Number(keyRow.duration_days);
+          let newExpiry = -1;
+          if (days !== -1) {
+            const curLic = Number(sess.row.license_expires_at || 0);
+            const curTrial = Number(sess.row.trial_ends_at || 0);
+            const base = Math.max(now, curLic > now ? curLic : 0, curTrial > now ? curTrial : 0);
+            newExpiry = base + days * DAY_MS;
+          }
+          await db.prepare(
+            "UPDATE users SET plan_status = 'active', license_expires_at = ?1, active_license_key = ?2 WHERE id = ?3"
+          ).bind(newExpiry, key, sess.row.id).run();
+
+          const updatedUser = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(sess.row.id).first();
+          return jsonResp({
+            ok: true,
+            planType: keyRow.plan_type,
+            subscription: computeSubscription(updatedUser, now)
+          });
+        }
+
+        // 8. Admin Key & User Management
+        if (path.startsWith("/api/admin/")) {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          if (sess.row.role !== "admin") {
+            return jsonResp({ ok: false, error: "Chỉ tài khoản Quản trị viên mới có quyền thao tác mục này!" }, 403);
+          }
+
+          if (path === "/api/admin/keys" && request.method === "GET") {
+            const { results } = await db.prepare(
+              `SELECT k.license_key AS licenseKey, k.plan_type AS planType, k.duration_days AS durationDays,
+                      k.max_devices AS maxDevices, k.status, k.used_at AS usedAt, k.note, k.created_at AS createdAt,
+                      u.username AS usedByUsername
+               FROM license_keys k LEFT JOIN users u ON k.used_by_user_id = u.id
+               ORDER BY k.created_at DESC LIMIT 100`
+            ).all();
+            return jsonResp({ ok: true, keys: results || [] });
+          }
+
+          if (path === "/api/admin/keys/generate" && request.method === "POST") {
+            const body = await request.json();
+            const planType = PLAN_META[body.planType] ? body.planType : "30d";
+            const count = Math.min(20, Math.max(1, parseInt(body.count || "1", 10) || 1));
+            const note = String(body.note || "").trim().slice(0, 120);
+            const meta = PLAN_META[planType];
+            const created = [];
+            for (let i = 0; i < count; i++) {
+              const lk = generateLicenseKeyString();
+              await db.prepare(
+                `INSERT INTO license_keys (license_key, plan_type, duration_days, max_devices, status, created_by, note, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 'unused', ?5, ?6, ?7)`
+              ).bind(lk, planType, meta.days, meta.maxDevices, sess.row.username, note, now + i).run();
+              created.push({
+                licenseKey: lk,
+                planType,
+                durationDays: meta.days,
+                maxDevices: meta.maxDevices,
+                status: "unused",
+                note
+              });
+            }
+            return jsonResp({ ok: true, keys: created });
+          }
+
+          if (path === "/api/admin/keys/revoke" && request.method === "POST") {
+            const body = await request.json();
+            const lk = String(body.licenseKey || "").trim().toUpperCase();
+            if (!lk) return jsonResp({ ok: false, error: "missing_license_key" }, 400);
+            await db.prepare("UPDATE license_keys SET status = 'revoked' WHERE license_key = ?1").bind(lk).run();
+            await db.prepare("UPDATE users SET license_expires_at = 0, plan_status = 'expired' WHERE active_license_key = ?1").bind(lk).run();
+            return jsonResp({ ok: true });
+          }
+
+          if (path === "/api/admin/users" && request.method === "GET") {
+            const { results } = await db.prepare(
+              `SELECT u.id, u.username, u.display_name AS displayName, u.role, u.plan_status AS planStatus,
+                      u.trial_ends_at AS trialEndsAt, u.license_expires_at AS licenseExpiresAt,
+                      u.active_license_key AS activeLicenseKey, u.created_at AS createdAt,
+                      (SELECT COUNT(*) FROM devices d WHERE d.owner_user_id = u.id) AS deviceCount
+               FROM users u ORDER BY u.created_at DESC LIMIT 100`
+            ).all();
+            return jsonResp({ ok: true, users: results || [] });
+          }
+
+          if (path === "/api/admin/users/grant" && request.method === "POST") {
+            const body = await request.json();
+            const targetId = parseInt(body.userId || "0", 10);
+            const days = parseInt(body.days || "7", 10);
+            const target = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(targetId).first();
+            if (!target) return jsonResp({ ok: false, error: "user_not_found" }, 404);
+            if (days === -1) {
+              await db.prepare("UPDATE users SET license_expires_at = -1, plan_status = 'active', active_license_key = 'ADMIN-GRANT' WHERE id = ?1").bind(targetId).run();
+            } else {
+              const cur = Math.max(now, Number(target.license_expires_at || 0) > now ? Number(target.license_expires_at) : 0, Number(target.trial_ends_at || 0) > now ? Number(target.trial_ends_at) : 0);
+              const nextExp = cur + Math.max(1, days) * DAY_MS;
+              await db.prepare("UPDATE users SET license_expires_at = ?1, plan_status = 'active' WHERE id = ?2").bind(nextExp, targetId).run();
+            }
+            return jsonResp({ ok: true });
+          }
+        }
+
+        // 9. POST /api/device/register-code (Called by TV / Tablet / Phone APK)
+        if (path === "/api/device/register-code" && request.method === "POST") {
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          if (!deviceId) {
+            return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+          }
+          let reqCode = String(body.pairingCode || "").replace(/\D/g, "");
+          if (reqCode.length !== 6) {
+            reqCode = deterministicCode(deviceId);
+          }
+          const devType = ["tv", "tablet", "phone"].includes(body.deviceType) ? body.deviceType : "tablet";
+          const appFlavor = ["launcher", "guard", "phone-kids"].includes(body.appFlavor) ? body.appFlavor : "guard";
+          const defaultLabel = devType === "tv" ? "Android TV" : (devType === "phone" ? "Điện thoại" : "Máy tính bảng");
+          const model = String(body.model || defaultLabel).trim();
+          const legacyId = String(body.legacyId || "").trim();
+
+          let row = await db.prepare("SELECT * FROM devices WHERE device_id = ?1").bind(deviceId).first();
+          let devToken = "";
+          if (!row) {
+            let inheritedOwner = null;
+            let inheritedPin = "1601";
+            if (legacyId) {
+              const legRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1").bind(legacyId).first();
+              if (legRow && legRow.owner_user_id) {
+                inheritedOwner = legRow.owner_user_id;
+                inheritedPin = legRow.pin_code || "1601";
+              }
+            }
+            const codeConflict = await db.prepare("SELECT device_id FROM devices WHERE pairing_code = ?1").bind(reqCode).first();
+            if (codeConflict && codeConflict.device_id !== deviceId) {
+              reqCode = String(100000 + Math.floor(Math.random() * 899999)).padStart(6, "0");
+            }
+            devToken = randomToken();
+            const prefix = devType === "tv" ? "Tivi " : (devType === "phone" ? "Điện thoại " : "MTB ");
+            const defaultName = model.startsWith("Tivi") || model.startsWith("Điện") ? model : (prefix + model);
+            await db.prepare(
+              `INSERT INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, device_token, last_seen_at, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
+            ).bind(deviceId, reqCode, inheritedOwner, defaultName, devType, appFlavor, model, inheritedPin, devToken, now).run();
+            row = await db.prepare("SELECT * FROM devices WHERE device_id = ?1").bind(deviceId).first();
+          } else {
+            devToken = row.device_token || randomToken();
+            await db.prepare(
+              "UPDATE devices SET device_type = ?1, app_flavor = ?2, model = ?3, device_token = ?4, last_seen_at = ?5 WHERE device_id = ?6"
+            ).bind(devType, appFlavor, model, devToken, now, deviceId).run();
+          }
+
+          let ownerName = "";
+          if (row && row.owner_user_id) {
+            const ownerRow = await db.prepare("SELECT display_name FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) ownerName = ownerRow.display_name;
+          }
+
+          return jsonResp({
+            ok: true,
+            deviceId: row.device_id,
+            pairingCode: row.pairing_code,
+            deviceToken: devToken,
+            paired: !!(row && row.owner_user_id),
+            ownerName,
+            deviceName: row ? row.device_name : model,
+            pinCode: row ? row.pin_code : "1601"
+          });
+        }
+
+        // 10. GET /api/device/pair-status
+        if (path === "/api/device/pair-status" && request.method === "GET") {
+          const deviceId = (url.searchParams.get("deviceId") || "").trim();
+          const code = (url.searchParams.get("pairingCode") || "").trim();
+          const row = deviceId
+            ? await db.prepare("SELECT * FROM devices WHERE device_id = ?1").bind(deviceId).first()
+            : await db.prepare("SELECT * FROM devices WHERE pairing_code = ?1").bind(code).first();
+          if (!row) return jsonResp({ ok: false, paired: false });
+
+          let ownerName = "";
+          if (row.owner_user_id) {
+            const ownerRow = await db.prepare("SELECT display_name FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) ownerName = ownerRow.display_name;
+          }
+          return jsonResp({
+            ok: true,
+            deviceId: row.device_id,
+            pairingCode: row.pairing_code,
+            paired: !!row.owner_user_id,
+            ownerName,
+            deviceName: row.device_name,
+            pinCode: row.pin_code
+          });
+        }
+
+        // 11. POST /api/devices/pair
+        if (path === "/api/devices/pair" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "Vui lòng đăng nhập lại!" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) {
+            return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng nhập Key kích hoạt để ghép thiết bị!" }, 402);
+          }
+
+          const body = await request.json();
+          const code = String(body.pairingCode || "").replace(/\D/g, "");
+          if (code.length !== 6) {
+            return jsonResp({ ok: false, error: "Mã ghép nối phải gồm đúng 6 chữ số!" }, 400);
+          }
+          const customName = String(body.deviceName || "").trim();
+          const customType = ["tv", "tablet", "phone"].includes(body.deviceType) ? body.deviceType : "";
+
+          const existingOwned = await listDevicesForUser(db, sess.row.id);
+          let row = await db.prepare("SELECT * FROM devices WHERE pairing_code = ?1").bind(code).first();
+          if (row && Number(row.owner_user_id) !== Number(sess.row.id) && existingOwned.length >= sub.maxDevices) {
+            return jsonResp({ ok: false, error: `Gói hiện tại hỗ trợ tối đa ${sub.maxDevices} thiết bị. Vui lòng nâng cấp hoặc gỡ bớt thiết bị cũ!` }, 403);
+          }
+          if (!row && !body.fallbackDeviceId && existingOwned.length >= sub.maxDevices) {
+            return jsonResp({ ok: false, error: `Gói hiện tại hỗ trợ tối đa ${sub.maxDevices} thiết bị!` }, 403);
+          }
+
+          if (!row && body.fallbackDeviceId) {
+            const fbId = String(body.fallbackDeviceId).trim();
+            const fbType = ["tv", "tablet", "phone"].includes(body.fallbackDeviceType) ? body.fallbackDeviceType : (customType || "tablet");
+            const fbModel = String(body.fallbackModel || (fbType === "tv" ? "Android TV" : "Thiết bị Android")).trim();
+            const fbFlavor = ["launcher", "guard", "phone-kids"].includes(body.fallbackAppFlavor) ? body.fallbackAppFlavor : "guard";
+            const finalName = customName || fbModel;
+            const devTok = randomToken();
+            await db.prepare(
+              `INSERT OR REPLACE INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, device_token, last_seen_at, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)`
+            ).bind(fbId, code, sess.row.id, finalName, fbType, fbFlavor, fbModel, sess.row.default_pin, devTok, now).run();
+          } else if (row) {
+            const newName = customName || row.device_name;
+            const newType = customType || row.device_type;
+            await db.prepare(
+              "UPDATE devices SET owner_user_id = ?1, device_name = ?2, device_type = ?3, pin_code = ?4, last_seen_at = ?5 WHERE pairing_code = ?6"
+            ).bind(sess.row.id, newName, newType, sess.row.default_pin, now, code).run();
+          } else {
+            return jsonResp({
+              ok: false,
+              error: `Không tìm thấy thiết bị có mã ${code}. Hãy đảm bảo ứng dụng TQD KidGuard đang mở và có kết nối Internet!`
+            }, 404);
+          }
+
+          const pairedDevice = await db.prepare(
+            "SELECT device_id AS deviceId, pairing_code AS pairingCode, device_name AS deviceName, device_type AS deviceType, app_flavor AS appFlavor, model FROM devices WHERE pairing_code = ?1"
+          ).bind(code).first();
+          const devices = await listDevicesForUser(db, sess.row.id);
+          return jsonResp({ ok: true, pairedDevice, devices });
+        }
+
+        // 12. POST /api/devices/update
+        if (path === "/api/devices/update" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+
+          if (body.defaultPin && /^\d{4,6}$/.test(String(body.defaultPin).trim())) {
+            const cleanPin = String(body.defaultPin).trim();
+            await db.batch([
+              db.prepare("UPDATE users SET default_pin = ?1 WHERE id = ?2").bind(cleanPin, sess.row.id),
+              db.prepare("UPDATE devices SET pin_code = ?1 WHERE owner_user_id = ?2").bind(cleanPin, sess.row.id)
+            ]);
+            const owned = await listDevicesForUser(db, sess.row.id);
+            for (const d of owned) {
+              await enqueueCommand(db, d.deviceId, "update_pin", { newPin: cleanPin });
+            }
+          }
+
+          if (body.deviceId) {
+            const devId = String(body.deviceId).trim();
+            const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(devId, sess.row.id).first();
+            if (devRow) {
+              const nm = String(body.deviceName || devRow.device_name).trim();
+              const fl = ["launcher", "guard", "phone-kids"].includes(body.appFlavor) ? body.appFlavor : devRow.app_flavor;
+              await db.prepare("UPDATE devices SET device_name = ?1, app_flavor = ?2 WHERE device_id = ?3").bind(nm, fl, devId).run();
+            }
+          }
+
+          const devices = await listDevicesForUser(db, sess.row.id);
+          return jsonResp({ ok: true, devices });
+        }
+
+        // 13. POST /api/devices/unpair
+        if (path === "/api/devices/unpair" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+          const devId = String(body.deviceId || "").trim();
+          if (devId) {
+            await db.prepare("UPDATE devices SET owner_user_id = NULL WHERE device_id = ?1 AND owner_user_id = ?2").bind(devId, sess.row.id).run();
+          }
+          const devices = await listDevicesForUser(db, sess.row.id);
+          return jsonResp({ ok: true, devices });
+        }
+
+        // 14. POST /api/device/sync (Android Phone / Tablet Telemetry & Command Pull)
+        if (path === "/api/device/sync" && request.method === "POST") {
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const deviceToken = String(body.deviceToken || request.headers.get("X-Device-Token") || "").trim();
+          if (!deviceId) return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+
+          const authRes = await verifyDeviceAuth(db, deviceId, deviceToken);
+          if (!authRes.ok) return jsonResp({ ok: false, error: authRes.error }, authRes.status);
+          const row = authRes.row;
+
+          const battery = typeof body.batteryLevel === "number" ? Math.max(-1, Math.min(100, Math.round(body.batteryLevel))) : Number(row.battery_level ?? -1);
+          const isLocked = typeof body.isLocked === "boolean" ? (body.isLocked ? 1 : 0) : Number(row.is_locked || 0);
+          const usedTodayMin = typeof body.usedTodayMin === "number" ? Math.max(0, Math.round(body.usedTodayMin)) : Number(row.used_today_min || 0);
+          const prevRuntime = safeJsonParse(row.runtime_json, {});
+          const nextRuntime = {
+            currentApp: String(body.currentApp ?? prevRuntime.currentApp ?? ""),
+            currentAppLabel: String(body.currentAppLabel ?? prevRuntime.currentAppLabel ?? ""),
+            bonusTodayMin: typeof body.bonusTodayMin === "number" ? body.bonusTodayMin : Number(prevRuntime.bonusTodayMin || 0),
+            installedApps: Array.isArray(body.installedApps) ? body.installedApps.slice(0, 80) : (prevRuntime.installedApps || []),
+            syncedAt: now
+          };
+
+          await db.prepare(
+            "UPDATE devices SET battery_level = ?1, is_locked = ?2, used_today_min = ?3, runtime_json = ?4, last_seen_at = ?5 WHERE device_id = ?6"
+          ).bind(battery, isLocked, usedTodayMin, JSON.stringify(nextRuntime), now, deviceId).run();
+
+          const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dayKey || "")) ? String(body.dayKey) : formatDayKey(now);
+          if (Array.isArray(body.apps)) {
+            const stmts = [];
+            for (const a of body.apps.slice(0, 50)) {
+              const pkg = String(a && a.pkg ? a.pkg : "").trim();
+              if (!pkg) continue;
+              const label = String(a.label || pkg).trim().slice(0, 80);
+              const mins = Math.max(0, Math.round(Number(a.minutes || 0)));
+              stmts.push(
+                db.prepare(
+                  `INSERT INTO usage_daily (device_id, day_key, package_name, app_label, minutes, updated_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                   ON CONFLICT(device_id, day_key, package_name) DO UPDATE SET app_label = excluded.app_label, minutes = excluded.minutes, updated_at = excluded.updated_at`
+                ).bind(deviceId, dayKey, pkg, label, mins, now)
+              );
+            }
+            if (stmts.length > 0) await db.batch(stmts);
+          }
+
+          const cmdRes = await db.prepare(
+            "SELECT id, command_type AS commandType, payload_json AS payloadJson, created_at AS createdAt FROM device_commands WHERE device_id = ?1 AND status = 'pending' ORDER BY id ASC LIMIT 20"
+          ).bind(deviceId).all();
+          const pendingCmds = cmdRes.results || [];
+          if (pendingCmds.length > 0) {
+            const markStmts = pendingCmds.map(c =>
+              db.prepare("UPDATE device_commands SET status = 'delivered', delivered_at = ?1 WHERE id = ?2").bind(now, c.id)
+            );
+            await db.batch(markStmts);
+          }
+
+          let ownerName = "";
+          let subscriptionActive = false;
+          let subscriptionStatus = "unpaired";
+          if (row.owner_user_id) {
+            const ownerRow = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) {
+              ownerName = ownerRow.display_name || "Bố Mẹ";
+              const sub = computeSubscription(ownerRow, now);
+              subscriptionActive = sub.active;
+              subscriptionStatus = sub.status;
+            }
+          }
+
+          const latestReq = await db.prepare(
+            "SELECT id, request_type AS requestType, requested_minutes AS requestedMinutes, status, granted_minutes AS grantedMinutes, parent_note AS parentNote, created_at AS createdAt, resolved_at AS resolvedAt FROM access_requests WHERE device_id = ?1 ORDER BY id DESC LIMIT 1"
+          ).bind(deviceId).first();
+
+          const rwRes = await db.prepare(
+            "SELECT id, title, bonus_minutes AS bonusMinutes FROM rewards WHERE device_id = ?1 AND status = 'open' ORDER BY id DESC LIMIT 10"
+          ).bind(deviceId).all();
+
+          return jsonResp({
+            ok: true,
+            paired: !!row.owner_user_id,
+            ownerName,
+            deviceName: row.device_name,
+            pinCode: row.pin_code || "1601",
+            dailyLimitMin: Number(row.daily_limit_min ?? 120),
+            policy: { ...defaultPolicy(), ...safeJsonParse(row.policy_json, {}) },
+            subscriptionActive,
+            subscriptionStatus,
+            commands: pendingCmds.map(c => ({
+              id: c.id,
+              commandType: c.commandType,
+              payload: safeJsonParse(c.payloadJson, {}),
+              createdAt: c.createdAt
+            })),
+            latestRequest: latestReq || null,
+            openRewards: rwRes.results || []
+          });
+        }
+
+        // 15. POST /api/device/request-access (Child requests more time / unlock)
+        if (path === "/api/device/request-access" && request.method === "POST") {
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const deviceToken = String(body.deviceToken || request.headers.get("X-Device-Token") || "").trim();
+          if (!deviceId) return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+
+          const authRes = await verifyDeviceAuth(db, deviceId, deviceToken);
+          if (!authRes.ok) return jsonResp({ ok: false, error: authRes.error }, authRes.status);
+          const dev = authRes.row;
+          if (!dev.owner_user_id) {
+            return jsonResp({ ok: false, error: "device_not_paired" }, 400);
+          }
+
+          const requestType = ["more_time", "unlock", "open_app"].includes(body.requestType) ? body.requestType : "more_time";
+          const packageName = String(body.packageName || "").trim().slice(0, 120);
+          const appLabel = String(body.appLabel || "").trim().slice(0, 80);
+          const requestedMinutes = Math.min(180, Math.max(5, parseInt(body.requestedMinutes || "15", 10) || 15));
+          const reason = String(body.reason || "Xin bố mẹ cho thêm thời gian").trim().slice(0, 200);
+
+          const ins = await db.prepare(
+            `INSERT INTO access_requests (device_id, owner_user_id, request_type, package_name, app_label, requested_minutes, reason, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)`
+          ).bind(deviceId, dev.owner_user_id, requestType, packageName, appLabel, requestedMinutes, reason, now).run();
+
+          const ownerRow = await db.prepare("SELECT telegram_bot_token, telegram_chat_id FROM users WHERE id = ?1").bind(dev.owner_user_id).first();
+          let telegramSent = false;
+          if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
+            const msg = [
+              `🔔 <b>Yêu cầu mới từ ${dev.device_name}</b>`,
+              `• Loại: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
+              appLabel ? `• Ứng dụng: ${appLabel}` : "",
+              `• Lý do: ${reason}`,
+              `👉 Mở <a href="https://tv.tqd.me">tv.tqd.me</a> để Duyệt hoặc Từ chối ngay.`
+            ].filter(Boolean).join("\n");
+            const tg = await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, msg);
+            telegramSent = tg.ok;
+          }
+
+          return jsonResp({
+            ok: true,
+            requestId: ins.meta.last_row_id,
+            status: "pending",
+            telegramSent
+          });
+        }
+
+        // 16. GET /api/requests & POST /api/requests/resolve
+        if (path === "/api/requests" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const { results } = await db.prepare(
+            `SELECT r.id, r.device_id AS deviceId, d.device_name AS deviceName, d.device_type AS deviceType,
+                    r.request_type AS requestType, r.package_name AS packageName, r.app_label AS appLabel,
+                    r.requested_minutes AS requestedMinutes, r.reason, r.status,
+                    r.granted_minutes AS grantedMinutes, r.parent_note AS parentNote,
+                    r.created_at AS createdAt, r.resolved_at AS resolvedAt
+             FROM access_requests r
+             LEFT JOIN devices d ON r.device_id = d.device_id
+             WHERE r.owner_user_id = ?1
+             ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC
+             LIMIT 30`
+          ).bind(sess.row.id).all();
+          return jsonResp({ ok: true, requests: results || [] });
+        }
+
+        if (path === "/api/requests/resolve" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) {
+            return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng nhập Key kích hoạt để duyệt yêu cầu!" }, 402);
+          }
+
+          const body = await request.json();
+          const reqId = parseInt(body.requestId || "0", 10);
+          const action = body.action === "reject" ? "rejected" : "approved";
+          const grantedMinutes = action === "approved" ? Math.max(0, Math.min(360, parseInt(body.grantedMinutes ?? "15", 10) || 0)) : 0;
+          const parentNote = String(body.parentNote || "").trim().slice(0, 200);
+
+          const reqRow = await db.prepare("SELECT * FROM access_requests WHERE id = ?1 AND owner_user_id = ?2").bind(reqId, sess.row.id).first();
+          if (!reqRow) return jsonResp({ ok: false, error: "request_not_found" }, 404);
+
+          await db.prepare(
+            "UPDATE access_requests SET status = ?1, granted_minutes = ?2, parent_note = ?3, resolved_at = ?4 WHERE id = ?5"
+          ).bind(action, grantedMinutes, parentNote, now, reqId).run();
+
+          if (action === "approved") {
+            if (grantedMinutes > 0) {
+              await enqueueCommand(db, reqRow.device_id, "grant_time", {
+                minutes: grantedMinutes,
+                requestId: reqId,
+                packageName: reqRow.package_name || "",
+                message: parentNote || `Bố mẹ đã duyệt thêm ${grantedMinutes} phút!`
+              });
+            } else {
+              await enqueueCommand(db, reqRow.device_id, "unlock", {
+                requestId: reqId,
+                message: parentNote || "Bố mẹ đã mở khóa máy!"
+              });
+            }
+            await db.prepare("UPDATE devices SET is_locked = 0 WHERE device_id = ?1").bind(reqRow.device_id).run();
+          } else {
+            await enqueueCommand(db, reqRow.device_id, "message", {
+              requestId: reqId,
+              rejected: true,
+              message: parentNote || "Bố mẹ chưa đồng ý mở thêm giờ lúc này nhé!"
+            });
+          }
+
+          return jsonResp({ ok: true, status: action, grantedMinutes });
+        }
+
+        // 17. POST /api/devices/command (Parent remote command queued for device)
+        if (path === "/api/devices/command" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) {
+            return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng nhập Key kích hoạt!" }, 402);
+          }
+
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const commandType = String(body.commandType || "").trim();
+          const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
+
+          const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
+          if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
+
+          const allowed = ["lock", "unlock", "grant_time", "message", "timer", "update_pin"];
+          if (!allowed.includes(commandType)) {
+            return jsonResp({ ok: false, error: "invalid_command_type" }, 400);
+          }
+          const cmdId = await enqueueCommand(db, deviceId, commandType, payload);
+          if (commandType === "lock") {
+            await db.prepare("UPDATE devices SET is_locked = 1 WHERE device_id = ?1").bind(deviceId).run();
+          } else if (commandType === "unlock" || commandType === "grant_time") {
+            await db.prepare("UPDATE devices SET is_locked = 0 WHERE device_id = ?1").bind(deviceId).run();
+          }
+          return jsonResp({ ok: true, commandId: cmdId });
+        }
+
+        // 18. POST /api/devices/policy
+        if (path === "/api/devices/policy" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) {
+            return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng nhập Key kích hoạt!" }, 402);
+          }
+
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
+          if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
+
+          const dailyLimitMin = Math.max(10, Math.min(720, parseInt(body.dailyLimitMin ?? devRow.daily_limit_min ?? "120", 10) || 120));
+          const mergedPolicy = {
+            ...defaultPolicy(),
+            ...safeJsonParse(devRow.policy_json, {}),
+            ...(body.policy && typeof body.policy === "object" ? body.policy : {})
+          };
+
+          await db.prepare(
+            "UPDATE devices SET daily_limit_min = ?1, policy_json = ?2 WHERE device_id = ?3"
+          ).bind(dailyLimitMin, JSON.stringify(mergedPolicy), deviceId).run();
+
+          await enqueueCommand(db, deviceId, "update_policy", { dailyLimitMin, policy: mergedPolicy });
+          const devices = await listDevicesForUser(db, sess.row.id);
+          return jsonResp({ ok: true, devices });
+        }
+
+        // 19. GET /api/devices/usage
+        if (path === "/api/devices/usage" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const deviceId = String(url.searchParams.get("deviceId") || "").trim();
+          const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get("day") || "")) ? String(url.searchParams.get("day")) : formatDayKey(now);
+
+          const devRow = await db.prepare("SELECT device_id, used_today_min, daily_limit_min FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
+          if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
+
+          const appsRes = await db.prepare(
+            "SELECT package_name AS pkg, app_label AS label, minutes FROM usage_daily WHERE device_id = ?1 AND day_key = ?2 ORDER BY minutes DESC LIMIT 30"
+          ).bind(deviceId, dayKey).all();
+
+          const daysRes = await db.prepare(
+            "SELECT day_key AS dayKey, SUM(minutes) AS totalMinutes FROM usage_daily WHERE device_id = ?1 GROUP BY day_key ORDER BY day_key DESC LIMIT 7"
+          ).bind(deviceId).all();
+
+          return jsonResp({
+            ok: true,
+            dayKey,
+            usedTodayMin: Number(devRow.used_today_min || 0),
+            dailyLimitMin: Number(devRow.daily_limit_min || 120),
+            apps: appsRes.results || [],
+            weekly: (daysRes.results || []).reverse()
+          });
+        }
+
+        // 20. Rewards / Tasks API
+        if (path === "/api/rewards" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const deviceId = String(url.searchParams.get("deviceId") || "").trim();
+          const query = deviceId
+            ? db.prepare("SELECT * FROM rewards WHERE owner_user_id = ?1 AND device_id = ?2 ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, created_at DESC LIMIT 30").bind(sess.row.id, deviceId)
+            : db.prepare("SELECT * FROM rewards WHERE owner_user_id = ?1 ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, created_at DESC LIMIT 30").bind(sess.row.id);
+          const { results } = await query.all();
+          return jsonResp({ ok: true, rewards: results || [] });
+        }
+
+        if (path === "/api/rewards" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) return jsonResp({ ok: false, code: "subscription_expired", error: "Vui lòng kích hoạt bản quyền để tạo nhiệm vụ!" }, 402);
+
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const title = String(body.title || "").trim().slice(0, 120);
+          const bonusMinutes = Math.max(5, Math.min(180, parseInt(body.bonusMinutes || "15", 10) || 15));
+          if (!deviceId || !title) return jsonResp({ ok: false, error: "Thiếu thiết bị hoặc tên nhiệm vụ!" }, 400);
+
+          const devRow = await db.prepare("SELECT device_id FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
+          if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
+
+          const ins = await db.prepare(
+            "INSERT INTO rewards (owner_user_id, device_id, title, bonus_minutes, status, created_at) VALUES (?1, ?2, ?3, ?4, 'open', ?5)"
+          ).bind(sess.row.id, deviceId, title, bonusMinutes, now).run();
+          return jsonResp({ ok: true, id: ins.meta.last_row_id });
+        }
+
+        if (path === "/api/rewards/complete" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) return jsonResp({ ok: false, code: "subscription_expired", error: "Vui lòng kích hoạt bản quyền!" }, 402);
+
+          const body = await request.json();
+          const rewardId = parseInt(body.rewardId || "0", 10);
+          const rw = await db.prepare("SELECT * FROM rewards WHERE id = ?1 AND owner_user_id = ?2").bind(rewardId, sess.row.id).first();
+          if (!rw) return jsonResp({ ok: false, error: "reward_not_found" }, 404);
+
+          await db.prepare("UPDATE rewards SET status = 'completed', completed_at = ?1 WHERE id = ?2").bind(now, rewardId).run();
+          await enqueueCommand(db, rw.device_id, "reward_time", {
+            minutes: Number(rw.bonus_minutes || 15),
+            title: rw.title,
+            message: `🎉 Chúc mừng con hoàn thành "${rw.title}"! Thưởng +${rw.bonus_minutes} phút.`
+          });
+          return jsonResp({ ok: true, bonusMinutes: Number(rw.bonus_minutes || 15) });
+        }
+
+        if (path === "/api/rewards/delete" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+          const rewardId = parseInt(body.rewardId || "0", 10);
+          await db.prepare("DELETE FROM rewards WHERE id = ?1 AND owner_user_id = ?2").bind(rewardId, sess.row.id).run();
+          return jsonResp({ ok: true });
+        }
+
+        // 21. POST /api/settings/telegram
+        if (path === "/api/settings/telegram" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const body = await request.json();
+          const botToken = body.clear ? "" : (String(body.botToken || "").trim() || sess.row.telegram_bot_token || "");
+          const chatId = body.clear ? "" : String(body.chatId || "").trim();
+
+          await db.prepare(
+            "UPDATE users SET telegram_bot_token = ?1, telegram_chat_id = ?2 WHERE id = ?3"
+          ).bind(botToken, chatId, sess.row.id).run();
+
+          let testResult = null;
+          if (body.test && botToken && chatId) {
+            testResult = await sendTelegramAlert(botToken, chatId, "✅ <b>TQD KidGuard</b>: Kết nối thông báo Telegram thành công! Khi con xin thêm giờ, thông báo sẽ gửi về đây.");
+          }
+          return jsonResp({ ok: true, hasTelegram: !!(botToken && chatId), telegramChatId: chatId, testResult });
+        }
+
+        return jsonResp({ ok: false, error: "endpoint_not_found" }, 404);
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
+      }
+    }
+
+    return new Response(HTML_PAGE, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store, max-age=0"
+      }
+    });
+  }
+};

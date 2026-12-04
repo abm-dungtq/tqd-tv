@@ -1,0 +1,1279 @@
+// TQD KidGuard v3.0 — Web PWA Client
+
+const WS_BROKERS = ["wss://broker.emqx.io:8084/mqtt"];
+let authToken = localStorage.getItem("tqd_auth_token") || "";
+let currentUser = null;
+let currentSub = null;
+let userDevices = [];
+let activeDeviceId = new URLSearchParams(location.search).get("device") || localStorage.getItem("tqd_active_device") || "";
+let activeTab = "control";
+let usageData = null;
+let requestsList = [];
+let rewardsList = [];
+let lastPendingCount = 0;
+
+// MQTT state (for Android TV & legacy Tablet live control)
+let wsMqtt = null;
+let wsConnecting = false;
+let cloudConnected = false;
+const deviceMqttStates = {};
+const discoveredPairBeacons = {};
+const pendingCloudQueue = [];
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = "toast show";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 3000);
+}
+
+function hap(ms) {
+  try { if (navigator.vibrate) navigator.vibrate(ms || 14); } catch (_) {}
+}
+
+function fmtTimeAgo(ts) {
+  if (!ts) return "Chưa đồng bộ";
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return "Vừa xong";
+  if (sec < 3600) return Math.floor(sec / 60) + " phút trước";
+  if (sec < 86400) return Math.floor(sec / 3600) + " giờ trước";
+  return Math.floor(sec / 86400) + " ngày trước";
+}
+
+function fmtDateTime(ts) {
+  if (!ts || ts < 0) return "Vĩnh viễn";
+  return new Date(ts).toLocaleString("vi-VN", {
+    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+async function copyText(str) {
+  try {
+    await navigator.clipboard.writeText(str);
+    showToast("📋 Đã sao chép: " + str);
+  } catch (_) {
+    showToast("Mã: " + str);
+  }
+}
+
+async function apiFetch(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (authToken) headers["Authorization"] = "Bearer " + authToken;
+  const resp = await fetch(path, {
+    method: opts.method || "GET",
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  let data = null;
+  try { data = await resp.json(); } catch (_) { data = { ok: false, error: "Lỗi phản hồi máy chủ" }; }
+  if (resp.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/register") {
+    authToken = "";
+    localStorage.removeItem("tqd_auth_token");
+    showAuthView();
+  }
+  return { status: resp.status, data };
+}
+
+function togglePass(id) {
+  const inp = document.getElementById(id);
+  if (!inp) return;
+  inp.type = inp.type === "password" ? "text" : "password";
+}
+
+function switchAuthTab(tab) {
+  const isLogin = tab === "login";
+  document.getElementById("tabAuthLogin").className = "seg-tab" + (isLogin ? " active" : "");
+  document.getElementById("tabAuthReg").className = "seg-tab" + (!isLogin ? " active" : "");
+  document.getElementById("loginForm").classList.toggle("hidden", !isLogin);
+  document.getElementById("regForm").classList.toggle("hidden", isLogin);
+}
+
+function showAuthView() {
+  document.getElementById("authView").classList.remove("hidden");
+  document.getElementById("mainView").classList.add("hidden");
+}
+
+function showMainView() {
+  document.getElementById("authView").classList.add("hidden");
+  document.getElementById("mainView").classList.remove("hidden");
+}
+
+async function submitLogin() {
+  const username = (document.getElementById("loginUser").value || "").trim();
+  const password = (document.getElementById("loginPass").value || "").trim();
+  if (!username || !password) {
+    showToast("⚠️ Vui lòng nhập tên đăng nhập và mật khẩu");
+    return;
+  }
+  const { data } = await apiFetch("/api/auth/login", { method: "POST", body: { username, password } });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Đăng nhập thất bại"));
+    return;
+  }
+  authToken = data.token;
+  localStorage.setItem("tqd_auth_token", authToken);
+  currentUser = data.user;
+  currentSub = data.subscription;
+  userDevices = data.devices || [];
+  if (currentUser && currentUser.defaultPin) localStorage.setItem("mitv_pin", currentUser.defaultPin);
+  showToast("✅ Đăng nhập thành công!");
+  enterApp();
+}
+
+async function submitRegister() {
+  const username = (document.getElementById("regUser").value || "").trim();
+  const password = (document.getElementById("regPass").value || "").trim();
+  const displayName = (document.getElementById("regName").value || "Bố Mẹ").trim();
+  const defaultPin = (document.getElementById("regPin").value || "1601").trim();
+  const phone = (document.getElementById("regPhone").value || "").trim();
+  const pairingCode = (document.getElementById("regPairCode").value || "").replace(/\D/g, "");
+  const beacon = pairingCode ? discoveredPairBeacons[pairingCode] : null;
+
+  const { data } = await apiFetch("/api/auth/register", {
+    method: "POST",
+    body: {
+      username, password, displayName, defaultPin, phone, pairingCode,
+      fallbackDeviceId: beacon ? beacon.deviceId : "",
+      fallbackModel: beacon ? beacon.model : "",
+      fallbackDeviceType: beacon ? beacon.deviceType : ""
+    }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể đăng ký tài khoản"));
+    return;
+  }
+  authToken = data.token;
+  localStorage.setItem("tqd_auth_token", authToken);
+  currentUser = data.user;
+  currentSub = data.subscription;
+  userDevices = data.devices || [];
+  localStorage.setItem("mitv_pin", defaultPin);
+  showToast("🎉 Tạo tài khoản thành công! Đã kích hoạt 7 ngày dùng thử miễn phí.");
+  enterApp();
+  if (data.pairedDevice) notifyMqttPaired(data.pairedDevice, pairingCode);
+}
+
+async function logoutAccount() {
+  try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (_) {}
+  authToken = "";
+  currentUser = null;
+  currentSub = null;
+  userDevices = [];
+  localStorage.removeItem("tqd_auth_token");
+  showAuthView();
+  showToast("Đã đăng xuất");
+}
+
+function getActiveDevice() {
+  if (!userDevices.length) return null;
+  return userDevices.find(d => d.deviceId === activeDeviceId) || userDevices[0];
+}
+
+function getPin() {
+  const dev = getActiveDevice();
+  return (dev && dev.pinCode) || (currentUser && currentUser.defaultPin) || localStorage.getItem("mitv_pin") || "1601";
+}
+
+function switchMainTab(tab) {
+  activeTab = tab;
+  const tabs = { control: ["navControl", "tabControl"], rules: ["navRules", "tabRules"], rewards: ["navRewards", "tabRewards"], account: ["navAccount", "tabAccount"] };
+  Object.keys(tabs).forEach(k => {
+    const [navId, paneId] = tabs[k];
+    document.getElementById(navId).classList.toggle("active", k === tab);
+    document.getElementById(paneId).classList.toggle("hidden", k !== tab);
+  });
+  if (tab === "rules") refreshUsageData();
+  if (tab === "rewards") { refreshRewards(); refreshRequests(); }
+  if (tab === "account" && currentUser && currentUser.role === "admin") loadAdminData();
+}
+
+function renderSubscriptionUi() {
+  const pill = document.getElementById("subPill");
+  const banner = document.getElementById("expiredBanner");
+  const accBadge = document.getElementById("accPlanBadge");
+  const accDetails = document.getElementById("accPlanDetails");
+  if (!currentSub) return;
+
+  let pillClass = "sub-pill " + currentSub.status;
+  let pillText = "";
+  if (currentSub.status === "admin") pillText = "👑 Admin";
+  else if (currentSub.status === "active") pillText = currentSub.lifetime ? "⭐ Vĩnh viễn" : ("⭐ Pro (" + currentSub.daysLeft + " ngày)");
+  else if (currentSub.status === "trial") pillText = "🎁 Dùng thử: " + currentSub.daysLeft + " ngày";
+  else pillText = "⚠️ Hết hạn";
+
+  pill.className = pillClass;
+  pill.textContent = pillText;
+  banner.classList.toggle("hidden", currentSub.active);
+
+  accBadge.className = "pill " + (currentSub.active ? "ok" : "danger");
+  accBadge.textContent = currentSub.label;
+  let detailHtml = "";
+  if (currentSub.lifetime) {
+    detailHtml = "Tài khoản đang hoạt động <b>Vĩnh viễn</b> • Hỗ trợ tối đa <b>" + currentSub.maxDevices + " thiết bị</b>.";
+  } else if (currentSub.active) {
+    detailHtml = "Còn lại <b>" + currentSub.daysLeft + " ngày</b> (hết hạn lúc <b>" + fmtDateTime(currentSub.expiresAt) + "</b>) • Tối đa <b>" + currentSub.maxDevices + " thiết bị</b>.";
+  } else {
+    detailHtml = "Gói dùng thử 7 ngày đã kết thúc vào <b>" + fmtDateTime(currentSub.expiresAt) + "</b>. Nhập mã Key bên dưới để kích hoạt lại.";
+  }
+  if (currentSub.activeKey) detailHtml += "<br>Key hiện tại: <code>" + currentSub.activeKey + "</code>";
+  accDetails.innerHTML = detailHtml;
+}
+
+function renderDeviceStrip() {
+  const strip = document.getElementById("devStrip");
+  const noDev = document.getElementById("noDeviceCard");
+  const box = document.getElementById("activeDeviceBox");
+  strip.innerHTML = "";
+
+  if (!userDevices.length) {
+    noDev.classList.remove("hidden");
+    box.classList.add("hidden");
+    return;
+  }
+  noDev.classList.add("hidden");
+  box.classList.remove("hidden");
+
+  if (!userDevices.some(d => d.deviceId === activeDeviceId)) {
+    activeDeviceId = userDevices[0].deviceId;
+    localStorage.setItem("tqd_active_device", activeDeviceId);
+  }
+
+  userDevices.forEach(d => {
+    const chip = document.createElement("div");
+    const isAct = d.deviceId === activeDeviceId;
+    chip.className = "dev-chip" + (isAct ? " active" : "");
+    const ico = d.deviceType === "tv" ? "📺" : (d.deviceType === "phone" ? "📲" : "📱");
+    const online = (Date.now() - (d.lastSeenAt || 0)) < 90000 || !!deviceMqttStates[d.deviceId];
+
+    const icoEl = document.createElement("div");
+    icoEl.className = "dev-ico";
+    icoEl.textContent = ico;
+
+    const meta = document.createElement("div");
+    meta.className = "dev-meta";
+
+    const nm = document.createElement("div");
+    nm.className = "dev-name";
+    nm.textContent = d.deviceName || d.model || d.deviceId;
+
+    const sub = document.createElement("div");
+    sub.className = "dev-sub";
+    const parts = [online ? "🟢 Online" : "⚪ Chờ"];
+    if (d.batteryLevel >= 0) parts.push("🔋" + d.batteryLevel + "%");
+    if (d.isLocked) parts.push("🔒");
+    sub.textContent = parts.join(" • ");
+
+    meta.appendChild(nm);
+    meta.appendChild(sub);
+    chip.appendChild(icoEl);
+    chip.appendChild(meta);
+    chip.onclick = () => selectDevice(d.deviceId);
+    strip.appendChild(chip);
+  });
+}
+
+function selectDevice(devId) {
+  hap(14);
+  activeDeviceId = devId;
+  localStorage.setItem("tqd_active_device", devId);
+  renderDeviceStrip();
+  renderActiveDeviceState();
+  populatePolicyForm();
+  refreshUsageData();
+  refreshRewards();
+  if (cloudConnected) sendCloudCmd({ type: "ping" });
+}
+
+function renderActiveDeviceState() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const st = deviceMqttStates[dev.deviceId] || {};
+  const isTv = dev.deviceType === "tv" || dev.appFlavor === "launcher";
+
+  document.getElementById("headerTitle").textContent = dev.deviceName || dev.model || "TQD KidGuard";
+  const online = (Date.now() - (dev.lastSeenAt || 0)) < 90000 || !!deviceMqttStates[dev.deviceId];
+  document.getElementById("headerSub").textContent = (currentUser ? currentUser.displayName + " • " : "") + (online ? "Đang kết nối" : "Đồng bộ: " + fmtTimeAgo(dev.lastSeenAt));
+  document.getElementById("connDot").className = "brand-dot" + (online ? "" : " off");
+
+  document.getElementById("devStatusHeading").textContent = (dev.deviceType === "tv" ? "📺 " : (dev.deviceType === "phone" ? "📲 " : "📱 ")) + (dev.deviceName || dev.model);
+
+  const locked = st.parental ? !!st.parental.locked : !!dev.isLocked;
+  const badge = document.getElementById("devStateBadge");
+  badge.className = "pill " + (locked ? "danger" : (online ? "ok" : "warn"));
+  badge.textContent = locked ? "🔒 Đang khóa" : (online ? "🟢 Đang hoạt động" : "⚪ Chờ đồng bộ");
+
+  const rt = dev.runtime || {};
+  const np = st.nowPlaying || {};
+  const curTitle = np.title || rt.currentAppLabel || rt.currentApp || (locked ? "Máy đang ở màn hình khóa" : "Đang ở màn hình chính");
+  document.getElementById("nowPlayingTitle").textContent = curTitle;
+  document.getElementById("nowPlayingSub").textContent = "Mã ghép: " + (dev.pairingCode || "--") + " • PIN: " + (dev.pinCode || "1601") + (np.appLabel ? (" • App: " + np.appLabel) : "");
+
+  const batPill = document.getElementById("batteryPill");
+  if (dev.batteryLevel >= 0) {
+    batPill.textContent = "🔋 " + dev.batteryLevel + "%";
+    batPill.className = "pill " + (dev.batteryLevel <= 20 ? "danger" : "ok");
+  } else {
+    batPill.textContent = isTv ? "🔌 Cắm điện TV" : "🔋 --";
+    batPill.className = "pill";
+  }
+
+  const used = Number(dev.usedTodayMin || 0);
+  const limit = Number(dev.dailyLimitMin || 120) + Number(rt.bonusTodayMin || 0);
+  document.getElementById("screenTimeText").textContent = used + " / " + limit + " phút" + (rt.bonusTodayMin ? (" (+" + rt.bonusTodayMin + "p thưởng)") : "");
+  const pct = Math.min(100, Math.round((used * 100) / Math.max(1, limit)));
+  const bar = document.getElementById("screenTimeBar");
+  bar.style.width = pct + "%";
+  bar.className = "progress-fill" + (pct >= 90 ? " danger" : (pct >= 75 ? " warn" : ""));
+
+  const tb = document.getElementById("timerStatusBanner");
+  if (locked) {
+    tb.classList.remove("hidden");
+    tb.textContent = "🔒 Thiết bị đang khóa. Con có thể bấm 'Xin bố mẹ thêm giờ' hoặc bố mẹ bấm Mở khóa tại đây.";
+  } else if (st.parental && st.parental.remainingSec > 0) {
+    tb.classList.remove("hidden");
+    tb.textContent = "⏳ Đang đếm ngược khóa sau " + Math.ceil(st.parental.remainingSec / 60) + " phút";
+  } else {
+    tb.classList.add("hidden");
+  }
+
+  document.getElementById("tvControlsWrap").classList.toggle("hidden", !isTv);
+  if (typeof st.vol === "number") {
+    document.getElementById("tvVolBadge").textContent = st.muted ? "🔇 Tắt tiếng" : ("🔊 " + st.vol + "/" + (st.max || 50));
+    const sl = document.getElementById("tvVolSlider");
+    if (sl) { sl.max = st.max || 50; sl.value = st.vol; }
+  }
+}
+
+async function quickCommand(commandType, minutes) {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(18);
+  const msg = (document.getElementById("parentMsgInput").value || "").trim();
+  const payload = { minutes: minutes || 0, message: msg };
+
+  // Also emit MQTT for TV / legacy tablets
+  if (commandType === "lock") sendCloudCmd({ type: "parental", action: "lock_now", minutes: 0, message: msg });
+  else if (commandType === "unlock") sendCloudCmd({ type: "parental", action: "unlock", minutes: 0, message: msg });
+  else if (commandType === "grant_time") sendCloudCmd({ type: "parental", action: "add", minutes: minutes, message: msg });
+
+  const { data } = await apiFetch("/api/devices/command", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, commandType, payload }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể gửi lệnh"));
+    if (data && data.code === "subscription_expired") switchMainTab("account");
+    return;
+  }
+  if (commandType === "lock") { dev.isLocked = true; showToast("🔒 Đã gửi lệnh khóa màn hình!"); }
+  else if (commandType === "unlock") { dev.isLocked = false; showToast("🔓 Đã gửi lệnh mở khóa!"); }
+  else if (commandType === "grant_time") { dev.isLocked = false; showToast("➕ Đã thưởng thêm +" + minutes + " phút!"); }
+  renderActiveDeviceState();
+}
+
+function setQuickMsg(txt) {
+  document.getElementById("parentMsgInput").value = txt;
+}
+
+async function sendCountdownTimer(mins) {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(18);
+  const msg = (document.getElementById("parentMsgInput").value || "").trim() || ("Còn " + mins + " phút nữa máy sẽ tự nghỉ con nhé!");
+  sendCloudCmd({ type: "parental", action: "timer", minutes: mins, message: msg });
+  const { data } = await apiFetch("/api/devices/command", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, commandType: "timer", payload: { minutes: mins, message: msg } }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi gửi hẹn giờ"));
+    return;
+  }
+  showToast("⏱️ Đã hẹn giờ khóa sau " + mins + " phút!");
+}
+
+async function sendParentMessageOnly() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const msg = (document.getElementById("parentMsgInput").value || "").trim();
+  if (!msg) { showToast("⚠️ Hãy nhập lời nhắn trước!"); return; }
+  sendCloudCmd({ type: "parental", action: "message", minutes: 0, message: msg });
+  const { data } = await apiFetch("/api/devices/command", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, commandType: "message", payload: { message: msg } }
+  });
+  if (!data || !data.ok) { showToast("⚠️ " + (data && data.error ? data.error : "Lỗi gửi lời nhắn")); return; }
+  showToast("📢 Đã gửi lời nhắn lên màn hình của con!");
+}
+
+// Usage & Policy
+function populatePolicyForm() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const pol = dev.policy || {};
+  const lim = Number(dev.dailyLimitMin || 120);
+  document.getElementById("polDailyLimit").value = lim;
+  document.getElementById("polDailyLimitVal").textContent = lim + " phút";
+  document.getElementById("polWdEnable").checked = !!pol.bedtimeWeekdayEnabled;
+  document.getElementById("polWdStart").value = pol.bedtimeWeekdayStart || "21:30";
+  document.getElementById("polWdEnd").value = pol.bedtimeWeekdayEnd || "06:30";
+  document.getElementById("polWeEnable").checked = !!pol.bedtimeWeekendEnabled;
+  document.getElementById("polWeStart").value = pol.bedtimeWeekendStart || "22:30";
+  document.getElementById("polWeEnd").value = pol.bedtimeWeekendEnd || "07:00";
+  document.getElementById("polEyeCare").checked = pol.eyeCareEnabled !== false;
+  document.getElementById("polStrictWhitelist").checked = !!pol.strictWhitelist;
+  renderPolicyApps();
+}
+
+function renderPolicyApps() {
+  const dev = getActiveDevice();
+  const wrap = document.getElementById("policyAppsList");
+  if (!dev || !wrap) return;
+  const pol = dev.policy || {};
+  const allowed = new Set(pol.allowedPackages || []);
+  const blocked = new Set(pol.blockedPackages || []);
+  const filter = (document.getElementById("appSearchInput").value || "").trim().toLowerCase();
+
+  // Merge installedApps from runtime + usageData apps + MQTT tabletApps
+  const map = new Map();
+  const rtApps = (dev.runtime && Array.isArray(dev.runtime.installedApps)) ? dev.runtime.installedApps : [];
+  rtApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
+  if (usageData && Array.isArray(usageData.apps)) {
+    usageData.apps.forEach(a => { if (a.pkg && !map.has(a.pkg)) map.set(a.pkg, a.label || a.pkg); });
+  }
+  const st = deviceMqttStates[dev.deviceId];
+  if (st && Array.isArray(st.tabletApps)) {
+    st.tabletApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
+  }
+
+  const list = Array.from(map.entries())
+    .map(([pkg, label]) => ({ pkg, label }))
+    .filter(x => !filter || x.label.toLowerCase().includes(filter) || x.pkg.toLowerCase().includes(filter));
+
+  wrap.innerHTML = "";
+  if (!list.length) {
+    wrap.innerHTML = '<div class="muted">Chờ thiết bị đồng bộ danh sách ứng dụng (khoảng 10 giây sau khi mở app trên máy của con).</div>';
+    return;
+  }
+
+  list.forEach(a => {
+    const row = document.createElement("div");
+    row.className = "app-row";
+    const left = document.createElement("div");
+    const nm = document.createElement("div");
+    nm.className = "app-row-name";
+    nm.textContent = a.label;
+    const pk = document.createElement("div");
+    pk.className = "app-row-pkg";
+    pk.textContent = a.pkg;
+    left.appendChild(nm);
+    left.appendChild(pk);
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.style.width = "19px";
+    chk.style.height = "19px";
+    chk.style.accentColor = "#22c55e";
+    chk.checked = pol.strictWhitelist ? allowed.has(a.pkg) : !blocked.has(a.pkg);
+    chk.setAttribute("data-pkg", a.pkg);
+
+    row.appendChild(left);
+    row.appendChild(chk);
+    wrap.appendChild(row);
+  });
+}
+
+async function saveDevicePolicy() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(18);
+  const dailyLimitMin = parseInt(document.getElementById("polDailyLimit").value || "120", 10);
+  const strictWhitelist = document.getElementById("polStrictWhitelist").checked;
+
+  const allowedPackages = [];
+  const blockedPackages = [];
+  document.querySelectorAll("#policyAppsList input[data-pkg]").forEach(inp => {
+    const pkg = inp.getAttribute("data-pkg");
+    if (inp.checked) allowedPackages.push(pkg);
+    else blockedPackages.push(pkg);
+  });
+
+  const policy = {
+    bedtimeWeekdayEnabled: document.getElementById("polWdEnable").checked,
+    bedtimeWeekdayStart: document.getElementById("polWdStart").value || "21:30",
+    bedtimeWeekdayEnd: document.getElementById("polWdEnd").value || "06:30",
+    bedtimeWeekendEnabled: document.getElementById("polWeEnable").checked,
+    bedtimeWeekendStart: document.getElementById("polWeStart").value || "22:30",
+    bedtimeWeekendEnd: document.getElementById("polWeEnd").value || "07:00",
+    eyeCareEnabled: document.getElementById("polEyeCare").checked,
+    eyeCareIntervalMin: 20,
+    strictWhitelist,
+    allowedPackages: allowedPackages.length ? allowedPackages : (dev.policy && dev.policy.allowedPackages) || [],
+    blockedPackages: blockedPackages.length || document.querySelectorAll("#policyAppsList input[data-pkg]").length ? blockedPackages : (dev.policy && dev.policy.blockedPackages) || []
+  };
+
+  sendCloudCmd({ type: "schedule", enabled: policy.bedtimeWeekdayEnabled, start: policy.bedtimeWeekdayStart, end: policy.bedtimeWeekdayEnd });
+
+  const { data } = await apiFetch("/api/devices/policy", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, dailyLimitMin, policy }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi lưu quy tắc"));
+    return;
+  }
+  userDevices = data.devices || userDevices;
+  renderActiveDeviceState();
+  showToast("✅ Đã lưu quy tắc & đồng bộ xuống máy của con!");
+}
+
+async function refreshUsageData() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const { data } = await apiFetch("/api/devices/usage?deviceId=" + encodeURIComponent(dev.deviceId));
+  if (!data || !data.ok) return;
+  usageData = data;
+  document.getElementById("usageDayBadge").textContent = data.dayKey;
+
+  const appsWrap = document.getElementById("todayAppsChart");
+  appsWrap.innerHTML = "";
+  const apps = data.apps || [];
+  if (!apps.length) {
+    appsWrap.innerHTML = '<div class="muted">Hôm nay thiết bị chưa gửi thống kê sử dụng.</div>';
+  } else {
+    const maxMin = Math.max(1, ...apps.map(a => a.minutes));
+    apps.forEach(a => {
+      const row = document.createElement("div");
+      row.className = "usage-row";
+      const hd = document.createElement("div");
+      hd.className = "usage-head";
+      const nm = document.createElement("span");
+      nm.textContent = a.label || a.pkg;
+      const mn = document.createElement("span");
+      mn.style.color = "#38bdf8";
+      mn.textContent = a.minutes + " phút";
+      hd.appendChild(nm);
+      hd.appendChild(mn);
+      const tr = document.createElement("div");
+      tr.className = "progress-track";
+      const fl = document.createElement("div");
+      fl.className = "progress-fill";
+      fl.style.width = Math.max(6, Math.round((a.minutes * 100) / maxMin)) + "%";
+      tr.appendChild(fl);
+      row.appendChild(hd);
+      row.appendChild(tr);
+      appsWrap.appendChild(row);
+    });
+  }
+
+  const wkWrap = document.getElementById("weeklyChart");
+  wkWrap.innerHTML = "";
+  const weekly = data.weekly || [];
+  if (!weekly.length) {
+    wkWrap.innerHTML = '<div class="muted">Chưa có dữ liệu 7 ngày.</div>';
+  } else {
+    const maxW = Math.max(1, ...weekly.map(w => w.totalMinutes || 0));
+    weekly.forEach(w => {
+      const col = document.createElement("div");
+      col.className = "w-col";
+      const val = document.createElement("div");
+      val.className = "w-val";
+      val.textContent = (w.totalMinutes || 0) + "p";
+      const bw = document.createElement("div");
+      bw.className = "w-bar-wrap";
+      const bar = document.createElement("div");
+      bar.className = "w-bar";
+      bar.style.height = Math.max(8, Math.round(((w.totalMinutes || 0) * 100) / maxW)) + "%";
+      bw.appendChild(bar);
+      const lbl = document.createElement("div");
+      lbl.className = "w-lbl";
+      lbl.textContent = (w.dayKey || "").slice(5);
+      col.appendChild(val);
+      col.appendChild(bw);
+      col.appendChild(lbl);
+      wkWrap.appendChild(col);
+    });
+  }
+  renderPolicyApps();
+}
+
+// Requests & Approval Flow
+async function refreshRequests() {
+  if (!authToken) return;
+  const { data } = await apiFetch("/api/requests");
+  if (!data || !data.ok) return;
+  requestsList = data.requests || [];
+  const pending = requestsList.filter(r => r.status === "pending");
+
+  const card = document.getElementById("pendingRequestsCard");
+  const listEl = document.getElementById("pendingRequestsList");
+  const countPill = document.getElementById("pendingCountPill");
+  const navBadge = document.getElementById("navReqBadge");
+
+  if (pending.length > lastPendingCount && "Notification" in window && Notification.permission === "granted") {
+    try {
+      const r0 = pending[0];
+      new Notification("🔔 " + (r0.deviceName || "Con") + " xin thêm giờ", { body: r0.reason || "Chạm để duyệt hoặc từ chối" });
+    } catch (_) {}
+  }
+  lastPendingCount = pending.length;
+
+  countPill.textContent = pending.length + " chờ duyệt";
+  navBadge.textContent = String(pending.length);
+  navBadge.classList.toggle("hidden", pending.length === 0);
+  card.classList.toggle("hidden", pending.length === 0);
+
+  listEl.innerHTML = "";
+  pending.forEach(r => {
+    const item = document.createElement("div");
+    item.className = "req-item";
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px";
+    const title = document.createElement("b");
+    title.style.color = "#fef08a";
+    title.textContent = (r.deviceName || r.deviceId) + " • Xin +" + r.requestedMinutes + " phút";
+    const tm = document.createElement("span");
+    tm.className = "muted";
+    tm.textContent = fmtTimeAgo(r.createdAt);
+    head.appendChild(title);
+    head.appendChild(tm);
+
+    const reason = document.createElement("div");
+    reason.style.fontSize = "12.5px";
+    reason.textContent = (r.appLabel ? ("App: " + r.appLabel + " — ") : "") + (r.reason || "Xin bố mẹ mở khóa");
+
+    const btns = document.createElement("div");
+    btns.className = "grid-4";
+    [
+      ["+15p", "approve", 15, "btn ok sm"],
+      ["+30p", "approve", 30, "btn primary sm"],
+      ["Mở khóa", "approve", 60, "btn ghost sm"],
+      ["Từ chối", "reject", 0, "btn danger sm"]
+    ].forEach(([lbl, act, mins, cls]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = lbl;
+      b.onclick = () => resolveRequest(r.id, act, mins);
+      btns.appendChild(b);
+    });
+
+    item.appendChild(head);
+    item.appendChild(reason);
+    item.appendChild(btns);
+    listEl.appendChild(item);
+  });
+
+  const hist = document.getElementById("requestHistoryList");
+  if (hist) {
+    hist.innerHTML = "";
+    if (!requestsList.length) {
+      hist.innerHTML = '<div class="muted">Chưa có lịch sử yêu cầu nào.</div>';
+    } else {
+      requestsList.slice(0, 15).forEach(r => {
+        const row = document.createElement("div");
+        row.className = "admin-row";
+        const left = document.createElement("div");
+        const t = document.createElement("div");
+        t.style.fontWeight = "700";
+        t.textContent = (r.deviceName || "Thiết bị") + " — " + (r.reason || r.requestType);
+        const s = document.createElement("div");
+        s.className = "muted";
+        s.textContent = fmtDateTime(r.createdAt);
+        left.appendChild(t);
+        left.appendChild(s);
+
+        const st = document.createElement("span");
+        st.className = "pill " + (r.status === "approved" ? "ok" : (r.status === "rejected" ? "danger" : "warn"));
+        st.textContent = r.status === "approved" ? ("✅ Đã duyệt +" + r.grantedMinutes + "p") : (r.status === "rejected" ? "❌ Từ chối" : "⏳ Chờ duyệt");
+        row.appendChild(left);
+        row.appendChild(st);
+        hist.appendChild(row);
+      });
+    }
+  }
+}
+
+async function resolveRequest(requestId, action, grantedMinutes) {
+  hap(20);
+  const { data } = await apiFetch("/api/requests/resolve", {
+    method: "POST",
+    body: { requestId, action, grantedMinutes }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi xử lý yêu cầu"));
+    if (data && data.code === "subscription_expired") switchMainTab("account");
+    return;
+  }
+  showToast(action === "approved" ? ("✅ Đã duyệt +" + grantedMinutes + " phút cho con!") : "❌ Đã từ chối yêu cầu");
+  refreshRequests();
+}
+
+// Rewards / Tasks
+async function refreshRewards() {
+  const dev = getActiveDevice();
+  const q = dev ? ("?deviceId=" + encodeURIComponent(dev.deviceId)) : "";
+  const { data } = await apiFetch("/api/rewards" + q);
+  if (!data || !data.ok) return;
+  rewardsList = data.rewards || [];
+  const wrap = document.getElementById("rewardsList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  if (!rewardsList.length) {
+    wrap.innerHTML = '<div class="muted">Chưa có nhiệm vụ nào cho thiết bị này.</div>';
+    return;
+  }
+  rewardsList.forEach(rw => {
+    const row = document.createElement("div");
+    row.className = "admin-row";
+    const left = document.createElement("div");
+    left.style.flex = "1";
+    const t = document.createElement("div");
+    t.style.fontWeight = "800";
+    t.textContent = rw.title + " (+" + rw.bonus_minutes + "p)";
+    const s = document.createElement("div");
+    s.className = "muted";
+    s.textContent = rw.status === "completed" ? ("✅ Đã thưởng lúc " + fmtDateTime(rw.completed_at)) : "⏳ Đang chờ con hoàn thành";
+    left.appendChild(t);
+    left.appendChild(s);
+
+    const acts = document.createElement("div");
+    acts.style.cssText = "display:flex;gap:6px";
+    if (rw.status === "open") {
+      const b1 = document.createElement("button");
+      b1.type = "button";
+      b1.className = "btn ok sm";
+      b1.textContent = "✅ Thưởng";
+      b1.onclick = () => completeReward(rw.id);
+      acts.appendChild(b1);
+    }
+    const b2 = document.createElement("button");
+    b2.type = "button";
+    b2.className = "btn danger sm";
+    b2.textContent = "🗑️";
+    b2.onclick = () => deleteReward(rw.id);
+    acts.appendChild(b2);
+
+    row.appendChild(left);
+    row.appendChild(acts);
+    wrap.appendChild(row);
+  });
+}
+
+async function createReward() {
+  const dev = getActiveDevice();
+  if (!dev) { showToast("⚠️ Hãy ghép thiết bị trước!"); return; }
+  const title = (document.getElementById("rwTitle").value || "").trim();
+  const bonusMinutes = parseInt(document.getElementById("rwMinutes").value || "15", 10);
+  if (!title) { showToast("⚠️ Nhập tên nhiệm vụ!"); return; }
+  const { data } = await apiFetch("/api/rewards", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, title, bonusMinutes }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi tạo nhiệm vụ"));
+    return;
+  }
+  document.getElementById("rwTitle").value = "";
+  showToast("🏆 Đã giao nhiệm vụ cho con!");
+  refreshRewards();
+}
+
+async function completeReward(rewardId) {
+  hap(20);
+  const { data } = await apiFetch("/api/rewards/complete", { method: "POST", body: { rewardId } });
+  if (!data || !data.ok) { showToast("⚠️ " + (data && data.error ? data.error : "Lỗi duyệt thưởng")); return; }
+  showToast("🎉 Đã cộng thưởng +" + data.bonusMinutes + " phút cho con!");
+  refreshRewards();
+}
+
+async function deleteReward(rewardId) {
+  await apiFetch("/api/rewards/delete", { method: "POST", body: { rewardId } });
+  refreshRewards();
+}
+
+// Account, License & Admin
+async function activateKeyFromInput(inputId) {
+  const inp = document.getElementById(inputId);
+  const licenseKey = (inp ? inp.value : "").trim().toUpperCase();
+  if (!licenseKey) { showToast("⚠️ Nhập mã Key kích hoạt!"); return; }
+  const { data } = await apiFetch("/api/license/activate", { method: "POST", body: { licenseKey } });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể kích hoạt Key"));
+    return;
+  }
+  currentSub = data.subscription;
+  if (inp) inp.value = "";
+  renderSubscriptionUi();
+  showToast("🎉 Kích hoạt bản quyền thành công!");
+}
+
+async function saveAccountPin() {
+  const clean = (document.getElementById("accPinInput").value || "").trim();
+  if (!/^\d{4,6}$/.test(clean)) { showToast("⚠️ PIN phải gồm 4-6 chữ số!"); return; }
+  localStorage.setItem("mitv_pin", clean);
+  if (currentUser) currentUser.defaultPin = clean;
+  const { data } = await apiFetch("/api/devices/update", { method: "POST", body: { defaultPin: clean } });
+  if (data && data.ok) userDevices = data.devices || userDevices;
+  userDevices.forEach(d => sendCloudCmd({ type: "set_pin", newPin: clean, pin: clean }, d.deviceId));
+  renderActiveDeviceState();
+  showToast("🔑 Đã cập nhật mã PIN mới: " + clean);
+}
+
+async function changeAccountPassword() {
+  const currentPassword = (document.getElementById("curPassInput").value || "").trim();
+  const newPassword = (document.getElementById("newPassInput").value || "").trim();
+  const { data } = await apiFetch("/api/auth/change-password", {
+    method: "POST", body: { currentPassword, newPassword }
+  });
+  if (!data || !data.ok) { showToast("⚠️ " + (data && data.error ? data.error : "Lỗi đổi mật khẩu")); return; }
+  document.getElementById("curPassInput").value = "";
+  document.getElementById("newPassInput").value = "";
+  showToast("✅ Đã đổi mật khẩu thành công!");
+}
+
+async function saveTelegramSettings(test) {
+  const botToken = (document.getElementById("tgBotToken").value || "").trim();
+  const chatId = (document.getElementById("tgChatId").value || "").trim();
+  if (!chatId) { showToast("⚠️ Nhập Telegram Chat ID!"); return; }
+  const { data } = await apiFetch("/api/settings/telegram", {
+    method: "POST", body: { botToken, chatId, test }
+  });
+  if (!data || !data.ok) { showToast("⚠️ Không thể lưu Telegram"); return; }
+  document.getElementById("tgStatusPill").textContent = data.hasTelegram ? "🟢 Đã kết nối" : "Chưa cấu hình";
+  document.getElementById("tgStatusPill").className = "pill " + (data.hasTelegram ? "ok" : "");
+  if (data.testResult) {
+    showToast(data.testResult.ok ? "✅ Đã lưu & gửi thử tin nhắn Telegram thành công!" : ("⚠️ Lưu xong nhưng gửi thử lỗi: " + (data.testResult.description || data.testResult.error)));
+  } else {
+    showToast("✅ Đã lưu cấu hình Telegram!");
+  }
+}
+
+async function clearTelegramSettings() {
+  await apiFetch("/api/settings/telegram", { method: "POST", body: { clear: true } });
+  document.getElementById("tgBotToken").value = "";
+  document.getElementById("tgChatId").value = "";
+  document.getElementById("tgStatusPill").textContent = "Chưa cấu hình";
+  document.getElementById("tgStatusPill").className = "pill";
+  showToast("🗑️ Đã xóa cấu hình Telegram");
+}
+
+// Admin Panel
+async function loadAdminData() {
+  if (!currentUser || currentUser.role !== "admin") return;
+  document.getElementById("adminPanelCard").classList.remove("hidden");
+  const [keysRes, usersRes] = await Promise.all([apiFetch("/api/admin/keys"), apiFetch("/api/admin/users")]);
+
+  const kl = document.getElementById("admKeysList");
+  kl.innerHTML = "";
+  if (keysRes.data && keysRes.data.ok) {
+    (keysRes.data.keys || []).forEach(k => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      const left = document.createElement("div");
+      const code = document.createElement("div");
+      code.className = "key-code";
+      code.textContent = k.licenseKey;
+      const meta = document.createElement("div");
+      meta.className = "muted";
+      meta.textContent = k.planType + " • " + (k.status === "unused" ? "🟢 Chưa dùng" : (k.status === "used" ? ("👤 Đã dùng: " + (k.usedByUsername || "")) : "🚫 Đã thu hồi")) + (k.note ? (" • " + k.note) : "");
+      left.appendChild(code);
+      left.appendChild(meta);
+
+      const acts = document.createElement("div");
+      acts.style.cssText = "display:flex;gap:5px";
+      const cp = document.createElement("button");
+      cp.type = "button";
+      cp.className = "btn sm ghost";
+      cp.textContent = "📋";
+      cp.onclick = () => copyText(k.licenseKey);
+      acts.appendChild(cp);
+      if (k.status !== "revoked") {
+        const rv = document.createElement("button");
+        rv.type = "button";
+        rv.className = "btn sm danger";
+        rv.textContent = "Thu hồi";
+        rv.onclick = () => adminRevokeKey(k.licenseKey);
+        acts.appendChild(rv);
+      }
+      row.appendChild(left);
+      row.appendChild(acts);
+      kl.appendChild(row);
+    });
+  }
+
+  const ul = document.getElementById("admUsersList");
+  ul.innerHTML = "";
+  if (usersRes.data && usersRes.data.ok) {
+    (usersRes.data.users || []).forEach(u => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      const left = document.createElement("div");
+      const nm = document.createElement("div");
+      nm.style.fontWeight = "800";
+      nm.textContent = u.username + " (" + u.displayName + ")" + (u.role === "admin" ? " 👑" : "");
+      const inf = document.createElement("div");
+      inf.className = "muted";
+      inf.textContent = u.planStatus + " • " + u.deviceCount + " máy";
+      left.appendChild(nm);
+      left.appendChild(inf);
+
+      const acts = document.createElement("div");
+      acts.style.cssText = "display:flex;gap:5px";
+      [["+7d", 7], ["+30d", 30], ["Vĩnh viễn", -1]].forEach(([lbl, d]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn sm ghost";
+        b.textContent = lbl;
+        b.onclick = () => adminGrantUser(u.id, d);
+        acts.appendChild(b);
+      });
+      row.appendChild(left);
+      row.appendChild(acts);
+      ul.appendChild(row);
+    });
+  }
+}
+
+async function adminGenerateKeys() {
+  const planType = document.getElementById("admPlanType").value;
+  const count = parseInt(document.getElementById("admKeyCount").value || "1", 10);
+  const note = (document.getElementById("admKeyNote").value || "").trim();
+  const { data } = await apiFetch("/api/admin/keys/generate", {
+    method: "POST", body: { planType, count, note }
+  });
+  if (!data || !data.ok) { showToast("⚠️ " + (data && data.error ? data.error : "Lỗi tạo Key")); return; }
+  const box = document.getElementById("admGeneratedBox");
+  box.classList.remove("hidden");
+  box.innerHTML = "<div style='font-size:12px;font-weight:800;color:#86efac;margin-bottom:6px'>✅ Vừa tạo " + data.keys.length + " Key:</div>";
+  data.keys.forEach(k => {
+    const r = document.createElement("div");
+    r.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-top:4px";
+    const c = document.createElement("span");
+    c.className = "key-code";
+    c.textContent = k.licenseKey;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn sm primary";
+    b.textContent = "Copy";
+    b.onclick = () => copyText(k.licenseKey);
+    r.appendChild(c);
+    r.appendChild(b);
+    box.appendChild(r);
+  });
+  loadAdminData();
+}
+
+async function adminRevokeKey(licenseKey) {
+  if (!confirm("Thu hồi key " + licenseKey + "?")) return;
+  await apiFetch("/api/admin/keys/revoke", { method: "POST", body: { licenseKey } });
+  showToast("Đã thu hồi Key");
+  loadAdminData();
+}
+
+async function adminGrantUser(userId, days) {
+  await apiFetch("/api/admin/users/grant", { method: "POST", body: { userId, days } });
+  showToast("✅ Đã cấp thêm quyền sử dụng cho tài khoản!");
+  loadAdminData();
+}
+
+// Modals: Pair & Device Settings
+function openPairModal() {
+  document.getElementById("pairCodeInput").value = "";
+  document.getElementById("pairNameInput").value = "";
+  document.getElementById("pairModal").classList.add("open");
+  subscribePairingBeacons();
+}
+function closePairModal() {
+  document.getElementById("pairModal").classList.remove("open");
+}
+
+async function submitPairDevice() {
+  const pairingCode = (document.getElementById("pairCodeInput").value || "").replace(/\D/g, "");
+  const deviceName = (document.getElementById("pairNameInput").value || "").trim();
+  const deviceType = document.getElementById("pairTypeSelect").value;
+  if (pairingCode.length !== 6) { showToast("⚠️ Nhập đủ 6 chữ số!"); return; }
+  const beacon = discoveredPairBeacons[pairingCode] || null;
+  const { data } = await apiFetch("/api/devices/pair", {
+    method: "POST",
+    body: {
+      pairingCode, deviceName, deviceType,
+      fallbackDeviceId: beacon ? beacon.deviceId : "",
+      fallbackModel: beacon ? beacon.model : "",
+      fallbackAppFlavor: beacon ? beacon.appFlavor : "guard"
+    }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không tìm thấy thiết bị"));
+    if (data && data.code === "subscription_expired") { closePairModal(); switchMainTab("account"); }
+    return;
+  }
+  userDevices = data.devices || [];
+  if (data.pairedDevice) {
+    activeDeviceId = data.pairedDevice.deviceId;
+    localStorage.setItem("tqd_active_device", activeDeviceId);
+    notifyMqttPaired(data.pairedDevice, pairingCode);
+  }
+  closePairModal();
+  renderDeviceStrip();
+  renderActiveDeviceState();
+  populatePolicyForm();
+  showToast("🎉 Đã ghép nối thành công!");
+}
+
+function openDeviceSettingsModal() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  document.getElementById("devModalMeta").textContent = "ID: " + dev.deviceId + " • Mã: " + dev.pairingCode;
+  document.getElementById("editDevName").value = dev.deviceName || dev.model || "";
+  document.getElementById("editDevFlavor").value = dev.appFlavor || "guard";
+  document.getElementById("devModal").classList.add("open");
+}
+function closeDeviceSettingsModal() {
+  document.getElementById("devModal").classList.remove("open");
+}
+async function saveDeviceSettings() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const deviceName = (document.getElementById("editDevName").value || "").trim() || dev.deviceName;
+  const appFlavor = document.getElementById("editDevFlavor").value;
+  const { data } = await apiFetch("/api/devices/update", {
+    method: "POST", body: { deviceId: dev.deviceId, deviceName, appFlavor }
+  });
+  if (data && data.ok) {
+    userDevices = data.devices || userDevices;
+    closeDeviceSettingsModal();
+    renderDeviceStrip();
+    renderActiveDeviceState();
+    showToast("✅ Đã lưu cài đặt thiết bị!");
+  }
+}
+async function unpairCurrentDevice() {
+  const dev = getActiveDevice();
+  if (!dev || !confirm("Gỡ thiết bị " + dev.deviceName + "?")) return;
+  sendCloudCmd({ type: "unpair" }, dev.deviceId);
+  const { data } = await apiFetch("/api/devices/unpair", { method: "POST", body: { deviceId: dev.deviceId } });
+  if (data && data.ok) {
+    userDevices = data.devices || [];
+    closeDeviceSettingsModal();
+    renderDeviceStrip();
+    renderActiveDeviceState();
+    showToast("🗑️ Đã gỡ thiết bị");
+  }
+}
+
+// TV Remote Helpers (MQTT WebSocket for TV)
+function setTvRemoteMode(m) {
+  document.getElementById("tvDpadBox").classList.toggle("hidden", m !== "dpad");
+  document.getElementById("tvTouchBox").classList.toggle("hidden", m !== "touch");
+}
+function tvKey(code) { hap(12); sendCloudCmd({ type: "key", code }); showToast("Đã gửi phím " + code); }
+function tvSetVol(level) { sendCloudCmd({ type: "volume", level: parseInt(level, 10) || 0 }); }
+function tvCleanCache() { sendCloudCmd({ type: "clean" }); showToast("🧹 Đã gửi lệnh dọn RAM TV"); }
+function tvSendYoutube() {
+  const q = (document.getElementById("tvYtInput").value || "").trim();
+  if (!q) return;
+  sendCloudCmd({ type: "youtube", q });
+  showToast("▶ Đã gửi phát trên SmartTube!");
+}
+function tvNextWallpaper() { sendCloudCmd({ type: "wp_next" }); showToast("⏭ Đang đổi cảnh TV..."); }
+function tvHdmi(source) { sendCloudCmd({ type: "hdmi", source }); showToast("📺 Đang chuyển nguồn HDMI/AV"); }
+function tvApp(pkg) { sendCloudCmd({ type: "app", pkg }); showToast("🚀 Đang mở ứng dụng trên TV"); }
+function uploadTvWallpaper(inp) {
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  const img = new Image();
+  const objUrl = URL.createObjectURL(file);
+  img.onload = async () => {
+    const cv = document.createElement("canvas");
+    cv.width = 720; cv.height = 405;
+    const ctx = cv.getContext("2d");
+    const sc = Math.max(720 / img.width, 405 / img.height);
+    ctx.drawImage(img, (720 - img.width * sc) / 2, (405 - img.height * sc) / 2, img.width * sc, img.height * sc);
+    let b64 = cv.toDataURL("image/jpeg", 0.7).split(",")[1];
+    if (b64.length > 44000) b64 = cv.toDataURL("image/jpeg", 0.54).split(",")[1];
+    const total = Math.ceil(b64.length / 14000);
+    const uid = "wp_" + Date.now();
+    for (let i = 0; i < total; i++) {
+      sendCloudCmd({ type: "wp_chunk", id: uid, idx: i, total, data: b64.slice(i * 14000, (i + 1) * 14000) });
+      await new Promise(r => setTimeout(r, 280));
+    }
+    showToast("✅ Đã gửi ảnh làm hình nền TV!");
+    inp.value = "";
+  };
+  img.src = objUrl;
+}
+
+// Zero-dependency MQTT 3.1.1 over WebSockets (TV & legacy Tablet bridge)
+function encLen(x) { const out = []; do { let b = x % 128; x = Math.floor(x / 128); if (x > 0) b |= 128; out.push(b); } while (x > 0); return out; }
+function encStr(s) { const b = new TextEncoder().encode(s); return [(b.length >> 8) & 255, b.length & 255, ...b]; }
+function mqttConnectPkt(cid) { const rem = [...encStr("MQTT"), 4, 2, 0, 30, ...encStr(cid)]; return new Uint8Array([0x10, ...encLen(rem.length), ...rem]); }
+function mqttSubPkt(id, top) { const rem = [(id >> 8) & 255, id & 255, ...encStr(top), 0]; return new Uint8Array([0x82, ...encLen(rem.length), ...rem]); }
+function mqttPubPkt(top, str) { const pl = new TextEncoder().encode(str); const rem = [...encStr(top), ...pl]; return new Uint8Array([0x30, ...encLen(rem.length), ...rem]); }
+
+function subscribePairingBeacons() {
+  if (wsMqtt && wsMqtt.readyState === 1 && cloudConnected) {
+    try { wsMqtt.send(mqttSubPkt(99, "agytv/pair/+")); } catch (_) {}
+  }
+}
+
+function notifyMqttPaired(pairedDev, code) {
+  if (!wsMqtt || wsMqtt.readyState !== 1 || !cloudConnected || !pairedDev) return;
+  const msg = JSON.stringify({
+    type: "pair_confirmed",
+    ownerName: (currentUser && currentUser.displayName) || "Bố Mẹ",
+    deviceName: pairedDev.deviceName || pairedDev.model || "Thiết bị của con",
+    newPin: getPin()
+  });
+  try {
+    wsMqtt.send(mqttPubPkt("agytv/" + pairedDev.deviceId + "/cmd", msg));
+    if (code) wsMqtt.send(mqttPubPkt("agytv/pair/" + code + "/cmd", msg));
+  } catch (_) {}
+}
+
+function sendCloudCmd(obj, targetDevId) {
+  const devId = targetDevId || activeDeviceId;
+  if (!devId) return false;
+  const payload = { ...obj, pin: getPin() };
+  if (wsMqtt && wsMqtt.readyState === 1 && cloudConnected) {
+    try { wsMqtt.send(mqttPubPkt("agytv/" + devId + "/cmd", JSON.stringify(payload))); return true; } catch (_) {}
+  }
+  if (payload.type !== "ping") {
+    if (pendingCloudQueue.length >= 16) pendingCloudQueue.shift();
+    pendingCloudQueue.push({ devId, payload });
+  }
+  return false;
+}
+
+function connectCloudMqtt() {
+  if (wsConnecting || (wsMqtt && (wsMqtt.readyState === 0 || wsMqtt.readyState === 1))) return;
+  wsConnecting = true;
+  try {
+    const ws = new WebSocket(WS_BROKERS[0], "mqtt");
+    ws.binaryType = "arraybuffer";
+    wsMqtt = ws;
+    ws.onopen = () => {
+      wsConnecting = false;
+      ws.send(mqttConnectPkt("web_" + Math.floor(Math.random() * 999999)));
+    };
+    ws.onmessage = ev => {
+      const u = new Uint8Array(ev.data);
+      if (u.length < 2) return;
+      const type = (u[0] >> 4) & 15;
+      if (type === 2) {
+        cloudConnected = true;
+        let id = 10;
+        userDevices.forEach(d => { try { ws.send(mqttSubPkt(id++, "agytv/" + d.deviceId + "/state")); } catch (_) {} });
+        subscribePairingBeacons();
+        while (pendingCloudQueue.length > 0) {
+          const item = pendingCloudQueue.shift();
+          try { ws.send(mqttPubPkt("agytv/" + item.devId + "/cmd", JSON.stringify(item.payload))); } catch (_) {}
+        }
+        if (activeDeviceId) sendCloudCmd({ type: "ping" });
+      } else if (type === 3) {
+        let idx = 1;
+        while (idx < u.length) { const d = u[idx++]; if ((d & 128) === 0) break; }
+        if (idx + 2 > u.length) return;
+        const tLen = (u[idx] << 8) | u[idx + 1];
+        const topic = new TextDecoder().decode(u.slice(idx + 2, idx + 2 + tLen));
+        let pos = idx + 2 + tLen;
+        if (((u[0] >> 1) & 3) > 0) pos += 2;
+        if (pos <= u.length) {
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(u.slice(pos)));
+            if (topic.startsWith("agytv/pair/")) {
+              const pCode = topic.split("/")[2];
+              if (pCode && parsed.deviceId) discoveredPairBeacons[pCode] = parsed;
+            }
+            const parts = topic.split("/");
+            const devId = (parts.length >= 3 && parts[0] === "agytv" && parts[1] !== "pair") ? parts[1] : (parsed.deviceId || "");
+            if (devId) {
+              deviceMqttStates[devId] = parsed;
+              if (devId === activeDeviceId) renderActiveDeviceState();
+            }
+          } catch (_) {}
+        }
+      }
+    };
+    ws.onclose = () => { wsConnecting = false; cloudConnected = false; setTimeout(connectCloudMqtt, 3000); };
+    ws.onerror = () => { wsConnecting = false; try { ws.close(); } catch (_) {} };
+  } catch (_) { wsConnecting = false; }
+}
+
+async function enterApp() {
+  showMainView();
+  if ("Notification" in window && Notification.permission === "default") {
+    try { Notification.requestPermission().catch(() => {}); } catch (_) {}
+  }
+  renderSubscriptionUi();
+  renderDeviceStrip();
+  renderActiveDeviceState();
+  populatePolicyForm();
+
+  if (currentUser) {
+    document.getElementById("accPinInput").value = currentUser.defaultPin || "1601";
+    document.getElementById("tgChatId").value = currentUser.telegramChatId || "";
+    document.getElementById("tgStatusPill").textContent = currentUser.hasTelegram ? "🟢 Đã kết nối" : "Chưa cấu hình";
+    document.getElementById("tgStatusPill").className = "pill " + (currentUser.hasTelegram ? "ok" : "");
+    document.getElementById("adminPanelCard").classList.toggle("hidden", currentUser.role !== "admin");
+  }
+
+  connectCloudMqtt();
+  refreshRequests();
+  refreshUsageData();
+  refreshRewards();
+  if (currentUser && currentUser.role === "admin") loadAdminData();
+}
+
+async function pollLoop() {
+  if (!authToken) return;
+  const { data } = await apiFetch("/api/me");
+  if (data && data.ok) {
+    currentUser = data.user;
+    currentSub = data.subscription;
+    userDevices = data.devices || [];
+    renderSubscriptionUi();
+    renderDeviceStrip();
+    renderActiveDeviceState();
+  }
+  refreshRequests();
+}
+
+async function init() {
+  if (!authToken) {
+    showAuthView();
+    return;
+  }
+  const { data } = await apiFetch("/api/me");
+  if (!data || !data.ok) {
+    authToken = "";
+    localStorage.removeItem("tqd_auth_token");
+    showAuthView();
+    return;
+  }
+  currentUser = data.user;
+  currentSub = data.subscription;
+  userDevices = data.devices || [];
+  enterApp();
+}
+
+// Touchpad gesture support for TV mode
+(function initTouchpad() {
+  const tp = document.getElementById("tvTouchBox");
+  if (!tp) return;
+  let sx = 0, sy = 0, moved = false;
+  tp.addEventListener("touchstart", e => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; moved = false; }, { passive: true });
+  tp.addEventListener("touchend", e => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 18 && Math.abs(dy) < 18 && !moved) { tvKey("enter"); return; }
+    if (Math.abs(dx) > Math.abs(dy)) tvKey(dx > 0 ? "right" : "left");
+    else tvKey(dy > 0 ? "down" : "up");
+  });
+})();
+
+init();
+setInterval(pollLoop, 6000);

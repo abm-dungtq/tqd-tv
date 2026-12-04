@@ -1,0 +1,350 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 18787;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+async function req(p, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
+  const res = await fetch(BASE + p, {
+    method: opts.method || "GET",
+    headers,
+    redirect: opts.redirect || "follow",
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  const ct = res.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await res.json() : await res.text();
+  return { status: res.status, headers: res.headers, body };
+}
+
+async function waitForServer() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(BASE + "/manifest.json");
+      if (r.status === 200) return;
+    } catch (_) {}
+    await new Promise(r => setTimeout(r, 350));
+  }
+  throw new Error("wrangler dev did not become ready in time");
+}
+
+async function runTests() {
+  console.log("==> Resetting local D1 state...");
+  execFileSync("wrangler", ["d1", "execute", "tqd_parental_db", "--local", "--file=schema.sql"], {
+    cwd: __dirname,
+    stdio: "inherit"
+  });
+  execFileSync("wrangler", [
+    "d1", "execute", "tqd_parental_db", "--local",
+    "--command=DELETE FROM users; DELETE FROM sessions; DELETE FROM devices; DELETE FROM license_keys; DELETE FROM access_requests; DELETE FROM device_commands; DELETE FROM usage_daily; DELETE FROM rewards;"
+  ], { cwd: __dirname, stdio: "inherit" });
+
+  console.log(`==> Starting local wrangler dev on :${PORT}...`);
+  const child = spawn("wrangler", ["dev", "--local", "--port", String(PORT)], {
+    cwd: __dirname,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let logs = "";
+  child.stdout.on("data", d => { logs += d.toString(); });
+  child.stderr.on("data", d => { logs += d.toString(); });
+
+  try {
+    await waitForServer();
+
+    // 1. Static & PWA routes
+    const home = await req("/");
+    assert.equal(home.status, 200);
+    assert.ok(home.body.includes("Dùng thử miễn phí 7 ngày"));
+    assert.ok(home.body.includes("Yêu Cầu Xin Phép Từ Con"));
+
+    const mf = await req("/manifest.json");
+    assert.equal(mf.status, 200);
+    assert.equal(mf.body.short_name, "TQD KidGuard");
+
+    const svg = await req("/icon.svg");
+    assert.equal(svg.status, 200);
+    assert.ok(svg.body.includes("<svg"));
+
+    const guide = await req("/huongdan.html");
+    assert.equal(guide.status, 200);
+
+    const apkRedir = await req("/phone.apk", { redirect: "manual" });
+    assert.equal(apkRedir.status, 302);
+    assert.ok(apkRedir.headers.get("location").includes("tqd-kids-phone.apk"));
+    console.log("[PASS] 1. Static, PWA & APK redirect routes");
+
+    // 2. Register Admin + Trial Parent
+    const regAdmin = await req("/api/auth/register", {
+      method: "POST",
+      body: { username: "dungtq", password: "AdminPass123", displayName: "Ba Dũng", defaultPin: "1601" }
+    });
+    assert.equal(regAdmin.status, 200);
+    assert.equal(regAdmin.body.user.role, "admin");
+    assert.equal(regAdmin.body.subscription.status, "admin");
+    const adminToken = regAdmin.body.token;
+
+    const regParent = await req("/api/auth/register", {
+      method: "POST",
+      body: { username: "parent1", password: "pass1234", displayName: "Mẹ Lan", defaultPin: "2468" }
+    });
+    assert.equal(regParent.status, 200);
+    assert.equal(regParent.body.user.role, "user");
+    assert.equal(regParent.body.subscription.status, "trial");
+    assert.equal(regParent.body.subscription.active, true);
+    assert.equal(regParent.body.subscription.daysLeft, 7);
+    const parentToken = regParent.body.token;
+    console.log("[PASS] 2. Register Admin + 7-day Trial Parent");
+
+    // 3. Login + Wrong password + Change password
+    const badLogin = await req("/api/auth/login", {
+      method: "POST",
+      body: { username: "parent1", password: "wrong" }
+    });
+    assert.equal(badLogin.status, 401);
+
+    const okLogin = await req("/api/auth/login", {
+      method: "POST",
+      body: { username: "parent1", password: "pass1234" }
+    });
+    assert.equal(okLogin.status, 200);
+    assert.ok(okLogin.body.token);
+
+    const chgPass = await req("/api/auth/change-password", {
+      method: "POST",
+      token: parentToken,
+      body: { currentPassword: "pass1234", newPassword: "newpass567" }
+    });
+    assert.equal(chgPass.status, 200);
+
+    const loginNew = await req("/api/auth/login", {
+      method: "POST",
+      body: { username: "parent1", password: "newpass567" }
+    });
+    assert.equal(loginNew.status, 200);
+    console.log("[PASS] 3. PBKDF2 Login & Change Password");
+
+    // 4. Admin Key Generation & Non-Admin Guard
+    const forbiddenKey = await req("/api/admin/keys/generate", {
+      method: "POST",
+      token: parentToken,
+      body: { planType: "365d", count: 1 }
+    });
+    assert.equal(forbiddenKey.status, 403);
+
+    const genKey = await req("/api/admin/keys/generate", {
+      method: "POST",
+      token: adminToken,
+      body: { planType: "365d", count: 2, note: "Test customer" }
+    });
+    assert.equal(genKey.status, 200);
+    assert.equal(genKey.body.keys.length, 2);
+    const licKey = genKey.body.keys[0].licenseKey;
+    const licKey2 = genKey.body.keys[1].licenseKey;
+    assert.match(licKey, /^TQD-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    console.log("[PASS] 4. Admin Key Generation & Role Guard");
+
+    // 5. License Activation & Double-Use Guard
+    const actRes = await req("/api/license/activate", {
+      method: "POST",
+      token: parentToken,
+      body: { licenseKey: licKey }
+    });
+    assert.equal(actRes.status, 200);
+    assert.equal(actRes.body.subscription.status, "active");
+    assert.ok(actRes.body.subscription.daysLeft >= 365);
+
+    const regParent2 = await req("/api/auth/register", {
+      method: "POST",
+      body: { username: "parent2", password: "pass1234", displayName: "Bố Minh", defaultPin: "1122" }
+    });
+    assert.equal(regParent2.status, 200);
+    const parent2Token = regParent2.body.token;
+
+    const reuseRes = await req("/api/license/activate", {
+      method: "POST",
+      token: parent2Token,
+      body: { licenseKey: licKey }
+    });
+    assert.equal(reuseRes.status, 409);
+    console.log("[PASS] 5. License Key Activation & Double-Redemption Guard");
+
+    // 6. Device Register, Pair & Policy
+    const devReg = await req("/api/device/register-code", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceType: "phone", appFlavor: "phone-kids", model: "Huawei CLT-L29" }
+    });
+    assert.equal(devReg.status, 200);
+    assert.equal(devReg.body.pairingCode.length, 6);
+    assert.ok(devReg.body.deviceToken);
+    const devToken = devReg.body.deviceToken;
+    const pairCode = devReg.body.pairingCode;
+
+    const pairRes = await req("/api/devices/pair", {
+      method: "POST",
+      token: parentToken,
+      body: { pairingCode: pairCode, deviceName: "Máy của Bống", deviceType: "phone" }
+    });
+    assert.equal(pairRes.status, 200);
+    assert.equal(pairRes.body.pairedDevice.deviceId, "phone_test01");
+
+    const polRes = await req("/api/devices/policy", {
+      method: "POST",
+      token: parentToken,
+      body: {
+        deviceId: "phone_test01",
+        dailyLimitMin: 90,
+        policy: { strictWhitelist: true, allowedPackages: ["com.duolingo"], bedtimeWeekdayEnabled: true }
+      }
+    });
+    assert.equal(polRes.status, 200);
+    console.log("[PASS] 6. Phone Registration, Pairing & Policy Update");
+
+    // 7. Device Sync + Usage Tracking + Pending Command Delivery
+    const sync1 = await req("/api/device/sync", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        batteryLevel: 84,
+        isLocked: false,
+        currentApp: "com.duolingo",
+        currentAppLabel: "Duolingo",
+        usedTodayMin: 35,
+        dayKey: "2026-12-04",
+        apps: [
+          { pkg: "com.duolingo", label: "Duolingo", minutes: 20 },
+          { pkg: "com.roblox.client.vnggames", label: "Roblox", minutes: 15 }
+        ],
+        installedApps: [
+          { pkg: "com.duolingo", label: "Duolingo" },
+          { pkg: "com.roblox.client.vnggames", label: "Roblox" }
+        ]
+      }
+    });
+    assert.equal(sync1.status, 200);
+    assert.equal(sync1.body.paired, true);
+    assert.equal(sync1.body.subscriptionActive, true);
+    assert.equal(sync1.body.dailyLimitMin, 90);
+    assert.equal(sync1.body.policy.strictWhitelist, true);
+    assert.ok(sync1.body.commands.some(c => c.commandType === "update_policy"));
+
+    const usageRes = await req("/api/devices/usage?deviceId=phone_test01&day=2026-12-04", { token: parentToken });
+    assert.equal(usageRes.status, 200);
+    assert.equal(usageRes.body.apps.length, 2);
+    assert.equal(usageRes.body.apps[0].minutes, 20);
+    console.log("[PASS] 7. Device Sync, UsageStats Storage & Command Delivery");
+
+    // 8. Child Access Request -> Parent Approval -> Command Delivered on Next Sync
+    const childReq = await req("/api/device/request-access", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        requestType: "more_time",
+        requestedMinutes: 15,
+        reason: "Con làm nốt bài Duolingo ạ"
+      }
+    });
+    assert.equal(childReq.status, 200);
+    const reqId = childReq.body.requestId;
+
+    const listReq = await req("/api/requests", { token: parentToken });
+    assert.equal(listReq.status, 200);
+    assert.equal(listReq.body.requests[0].status, "pending");
+
+    const resolveRes = await req("/api/requests/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { requestId: reqId, action: "approve", grantedMinutes: 15, parentNote: "Học ngoan nhé!" }
+    });
+    assert.equal(resolveRes.status, 200);
+
+    const sync2 = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, batteryLevel: 83 }
+    });
+    assert.equal(sync2.status, 200);
+    const grantCmd = sync2.body.commands.find(c => c.commandType === "grant_time");
+    assert.ok(grantCmd);
+    assert.equal(grantCmd.payload.minutes, 15);
+    assert.equal(sync2.body.latestRequest.status, "approved");
+
+    // Confirm delivered commands aren't re-delivered
+    const sync3 = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+    assert.equal(sync3.body.commands.length, 0);
+    console.log("[PASS] 8. Child Access Request -> Parent Approval -> Delivered Once");
+
+    // 9. Rewards Flow
+    const rwCreate = await req("/api/rewards", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", title: "Đọc sách 15 phút", bonusMinutes: 20 }
+    });
+    assert.equal(rwCreate.status, 200);
+
+    const rwDone = await req("/api/rewards/complete", {
+      method: "POST",
+      token: parentToken,
+      body: { rewardId: rwCreate.body.id }
+    });
+    assert.equal(rwDone.status, 200);
+
+    const sync4 = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+    assert.ok(sync4.body.commands.some(c => c.commandType === "reward_time" && c.payload.minutes === 20));
+    console.log("[PASS] 9. Rewards Creation & Bonus Time Delivery");
+
+    // 10. Expired Trial Enforcement + Recovery via Key
+    const expReg = await req("/api/auth/register", {
+      method: "POST",
+      body: { username: "expireduser", password: "pass1234", displayName: "Hết Hạn" }
+    });
+    assert.equal(expReg.status, 200);
+    const expToken = expReg.body.token;
+    execFileSync("wrangler", [
+      "d1", "execute", "tqd_parental_db", "--local",
+      "--command=UPDATE users SET trial_ends_at = 1000 WHERE username = 'expireduser';"
+    ], { cwd: __dirname, stdio: "inherit" });
+
+    const expMe = await req("/api/me", { token: expToken });
+    assert.equal(expMe.body.subscription.status, "expired");
+    assert.equal(expMe.body.subscription.active, false);
+
+    const expPair = await req("/api/devices/pair", {
+      method: "POST",
+      token: expToken,
+      body: { pairingCode: pairCode }
+    });
+    assert.equal(expPair.status, 402);
+
+    const recoverAct = await req("/api/license/activate", {
+      method: "POST",
+      token: expToken,
+      body: { licenseKey: licKey2 }
+    });
+    assert.equal(recoverAct.status, 200);
+    assert.equal(recoverAct.body.subscription.active, true);
+    console.log("[PASS] 10. Expired Trial Enforcement (402) & License Recovery");
+
+    console.log("\nALL 10 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+  } catch (err) {
+    console.error("TEST FAILED:", err);
+    console.error("WRANGLER LOGS:\n" + logs);
+    process.exitCode = 1;
+  } finally {
+    child.kill("SIGTERM");
+  }
+}
+
+runTests();

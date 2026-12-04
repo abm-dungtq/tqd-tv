@@ -1,0 +1,245 @@
+package com.tqd.kidsphone;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.provider.Settings;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Persistent configuration, pairing credentials, policy rules, and daily counters.
+ */
+public final class DeviceStore {
+
+    private static final String PREFS = "tqd_kids_phone_store";
+    private final SharedPreferences sp;
+
+    public DeviceStore(Context ctx) {
+        this.sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        ensureIdentity(ctx.getApplicationContext());
+    }
+
+    private void ensureIdentity(Context ctx) {
+        String id = sp.getString("device_id", "");
+        if (!id.isEmpty()) return;
+        String raw = "";
+        try {
+            raw = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ANDROID_ID);
+        } catch (Throwable ignored) {}
+        String clean = (raw != null ? raw : "").replaceAll("[^a-zA-Z0-9]", "").toLowerCase(Locale.US);
+        if (clean.length() < 4) {
+            clean = Long.toHexString(System.currentTimeMillis());
+        } else if (clean.length() > 10) {
+            clean = clean.substring(clean.length() - 10);
+        }
+        String devId = "phone_" + clean;
+        String code = computeDeterministicCode(devId);
+        sp.edit()
+                .putString("device_id", devId)
+                .putString("pairing_code", code)
+                .apply();
+    }
+
+    private static String computeDeterministicCode(String deviceId) {
+        long hash = 2166136261L;
+        for (int i = 0; i < deviceId.length(); i++) {
+            hash ^= deviceId.charAt(i);
+            hash *= 16777619L;
+            hash &= 0x7FFFFFFFL;
+        }
+        int num = 100000 + (int) (hash % 900000L);
+        return String.format(Locale.US, "%06d", num);
+    }
+
+    public static String todayKey() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    public String getDeviceId() { return sp.getString("device_id", ""); }
+    public String getDeviceToken() { return sp.getString("device_token", ""); }
+    public void setDeviceToken(String t) { sp.edit().putString("device_token", t != null ? t : "").apply(); }
+
+    public String getPairingCode() { return sp.getString("pairing_code", "100000"); }
+    public void setPairingCode(String c) {
+        if (c != null && c.length() == 6) sp.edit().putString("pairing_code", c).apply();
+    }
+
+    public boolean isPaired() { return sp.getBoolean("paired", false); }
+    public void setPaired(boolean v) { sp.edit().putBoolean("paired", v).apply(); }
+
+    public String getOwnerName() { return sp.getString("owner_name", "Bố Mẹ"); }
+    public void setOwnerName(String s) {
+        sp.edit().putString("owner_name", (s != null && !s.isEmpty()) ? s : "Bố Mẹ").apply();
+    }
+
+    public String getDeviceName() { return sp.getString("device_name", android.os.Build.MODEL); }
+    public void setDeviceName(String s) {
+        if (s != null && !s.isEmpty()) sp.edit().putString("device_name", s).apply();
+    }
+
+    public String getPinCode() { return sp.getString("pin_code", "1601"); }
+    public void setPinCode(String p) {
+        if (p != null && p.matches("\\d{4,6}")) sp.edit().putString("pin_code", p).apply();
+    }
+
+    public boolean isSubscriptionActive() { return sp.getBoolean("sub_active", true); }
+    public void setSubscriptionActive(boolean active) { sp.edit().putBoolean("sub_active", active).apply(); }
+
+    public int getDailyLimitMin() { return sp.getInt("daily_limit_min", 120); }
+    public void setDailyLimitMin(int m) { sp.edit().putInt("daily_limit_min", Math.max(10, m)).apply(); }
+
+    public int getBonusTodayMin() {
+        resetDailyIfNeeded();
+        return sp.getInt("bonus_today_min", 0);
+    }
+
+    public void addBonusTodayMin(int addMin) {
+        resetDailyIfNeeded();
+        int cur = sp.getInt("bonus_today_min", 0);
+        sp.edit().putInt("bonus_today_min", Math.max(0, cur + addMin)).apply();
+    }
+
+    public int getUsedTodayMin() { return sp.getInt("used_today_min", 0); }
+    public void setUsedTodayMin(int m) { sp.edit().putInt("used_today_min", Math.max(0, m)).apply(); }
+
+    private void resetDailyIfNeeded() {
+        String today = todayKey();
+        String savedDay = sp.getString("bonus_day_key", "");
+        if (!today.equals(savedDay)) {
+            sp.edit().putString("bonus_day_key", today).putInt("bonus_today_min", 0).apply();
+        }
+    }
+
+    public boolean isManualLocked() { return sp.getBoolean("manual_locked", false); }
+    public String getLockReason() { return sp.getString("lock_reason", ""); }
+    public void setManualLocked(boolean locked, String reason) {
+        sp.edit()
+                .putBoolean("manual_locked", locked)
+                .putString("lock_reason", reason != null ? reason : "")
+                .apply();
+    }
+
+    public long getTempUnlockUntilMs() { return sp.getLong("temp_unlock_until", 0L); }
+    public void setTempUnlockUntilMs(long ts) { sp.edit().putLong("temp_unlock_until", ts).apply(); }
+
+    public long getCountdownEndMs() { return sp.getLong("countdown_end_ms", 0L); }
+    public void setCountdownEndMs(long ts) { sp.edit().putLong("countdown_end_ms", ts).apply(); }
+
+    public String getLastRequestStatus() { return sp.getString("last_req_status", ""); }
+    public String getLastRequestNote() { return sp.getString("last_req_note", ""); }
+    public void setLastRequestState(String status, String note) {
+        sp.edit()
+                .putString("last_req_status", status != null ? status : "")
+                .putString("last_req_note", note != null ? note : "")
+                .apply();
+    }
+
+    public long getLastSyncAtMs() { return sp.getLong("last_sync_ms", 0L); }
+    public void setLastSyncAtMs(long ts) { sp.edit().putLong("last_sync_ms", ts).apply(); }
+
+    public void setPolicyJson(JSONObject obj) {
+        if (obj != null) sp.edit().putString("policy_json", obj.toString()).apply();
+    }
+
+    public JSONObject getPolicyJson() {
+        try {
+            String raw = sp.getString("policy_json", "{}");
+            return new JSONObject(raw);
+        } catch (Throwable e) {
+            return new JSONObject();
+        }
+    }
+
+    public boolean isStrictWhitelist() {
+        return getPolicyJson().optBoolean("strictWhitelist", false);
+    }
+
+    public Set<String> getAllowedPackages() {
+        return extractPackageSet("allowedPackages");
+    }
+
+    public Set<String> getBlockedPackages() {
+        return extractPackageSet("blockedPackages");
+    }
+
+    private Set<String> extractPackageSet(String key) {
+        Set<String> set = new HashSet<>();
+        JSONArray arr = getPolicyJson().optJSONArray(key);
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String p = arr.optString(i, "").trim();
+                if (!p.isEmpty()) set.add(p);
+            }
+        }
+        return set;
+    }
+
+    public boolean isEyeCareEnabled() {
+        return getPolicyJson().optBoolean("eyeCareEnabled", true);
+    }
+
+    public int getEyeCareIntervalMin() {
+        return Math.max(10, getPolicyJson().optInt("eyeCareIntervalMin", 20));
+    }
+
+    public boolean isCurrentlyBedtime() {
+        JSONObject p = getPolicyJson();
+        Calendar cal = Calendar.getInstance();
+        int dow = cal.get(Calendar.DAY_OF_WEEK);
+        boolean isWeekend = (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY);
+        boolean enabled = isWeekend
+                ? p.optBoolean("bedtimeWeekendEnabled", false)
+                : p.optBoolean("bedtimeWeekdayEnabled", false);
+        if (!enabled) return false;
+        String start = isWeekend
+                ? p.optString("bedtimeWeekendStart", "22:30")
+                : p.optString("bedtimeWeekdayStart", "21:30");
+        String end = isWeekend
+                ? p.optString("bedtimeWeekendEnd", "07:00")
+                : p.optString("bedtimeWeekdayEnd", "06:30");
+        return isTimeInWindow(cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE), parseHm(start, 21 * 60 + 30), parseHm(end, 6 * 60 + 30));
+    }
+
+    private static int parseHm(String hm, int def) {
+        try {
+            String[] parts = hm.split(":");
+            return Integer.parseInt(parts[0].trim()) * 60 + Integer.parseInt(parts[1].trim());
+        } catch (Throwable e) {
+            return def;
+        }
+    }
+
+    private static boolean isTimeInWindow(int cur, int start, int end) {
+        if (start == end) return false;
+        if (start < end) return cur >= start && cur < end;
+        return cur >= start || cur < end;
+    }
+
+    public void setRewardsSummary(JSONArray arr) {
+        sp.edit().putString("rewards_json", arr != null ? arr.toString() : "[]").apply();
+    }
+
+    public List<String> getOpenRewardTitles() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(sp.getString("rewards_json", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) {
+                    out.add(o.optString("title", "") + " (+" + o.optInt("bonusMinutes", 15) + "p)");
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+}
