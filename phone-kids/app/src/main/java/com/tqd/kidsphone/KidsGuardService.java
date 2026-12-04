@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 public final class KidsGuardService extends Service {
 
     public static final String ACTION_SYNC_NOW = "com.tqd.kidsphone.SYNC_NOW";
+    public static final String ACTION_TEST_LOCK = "com.tqd.kidsphone.TEST_LOCK";
     public static final String ACTION_UPDATE_UI = "com.tqd.kidsphone.UI_UPDATED";
     private static final String CHANNEL_ID = "tqd_kids_guard_channel";
     private static final int NOTIF_ID = 3001;
@@ -91,6 +92,10 @@ public final class KidsGuardService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_SYNC_NOW.equals(intent.getAction())) {
             triggerSyncAsync();
+        } else if (intent != null && ACTION_TEST_LOCK.equals(intent.getAction())) {
+            store.setTempUnlockUntilMs(0L);
+            store.setManualLocked(true, "Kiểm tra màn hình khóa PIN phụ huynh");
+            evaluateState();
         }
         return START_STICKY;
     }
@@ -241,15 +246,20 @@ public final class KidsGuardService extends Service {
         }
 
         if (!tempUnlocked && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !fgPkg.contains("launcher")) {
-            if (store.isStrictWhitelist()) {
-                Set<String> allowed = store.getAllowedPackages();
-                if (!allowed.contains(fgPkg)) {
-                    overlay.showLock("🛡️ Ứng dụng chưa được bố mẹ mở", fgPkg, UsageTracker.getAppLabel(this, fgPkg));
+            boolean allowedByTool = (store.isToolEnabled("calculator", true) && fgPkg.contains("calculator"))
+                    || (store.isToolEnabled("camera", false) && fgPkg.contains("camera"))
+                    || (store.isToolEnabled("clock", true) && (fgPkg.contains("deskclock") || fgPkg.contains("clock")));
+            if (!allowedByTool) {
+                if (store.isStrictWhitelist()) {
+                    Set<String> allowed = store.getAllowedPackages();
+                    if (!allowed.contains(fgPkg)) {
+                        overlay.showLock("🛡️ Ứng dụng chưa được bố mẹ mở", fgPkg, UsageTracker.getAppLabel(this, fgPkg));
+                        return;
+                    }
+                } else if (store.getBlockedPackages().contains(fgPkg)) {
+                    overlay.showLock("🚫 Ứng dụng đang tạm khóa", fgPkg, UsageTracker.getAppLabel(this, fgPkg));
                     return;
                 }
-            } else if (store.getBlockedPackages().contains(fgPkg)) {
-                overlay.showLock("🚫 Ứng dụng đang tạm khóa", fgPkg, UsageTracker.getAppLabel(this, fgPkg));
-                return;
             }
         }
 
@@ -277,8 +287,14 @@ public final class KidsGuardService extends Service {
             );
             if (res == null || !res.optBoolean("ok", false)) return;
 
+            boolean wasPaired = store.isPaired();
+            boolean nowPaired = res.optBoolean("paired", false);
             store.setLastSyncAtMs(System.currentTimeMillis());
-            store.setPaired(res.optBoolean("paired", false));
+            store.setPaired(nowPaired);
+            if (!wasPaired && nowPaired) {
+                // 15-minute setup grace period when newly paired so prior daily usage doesn't immediately lock
+                store.setTempUnlockUntilMs(System.currentTimeMillis() + 15 * 60000L);
+            }
             store.setOwnerName(res.optString("ownerName", "Bố Mẹ"));
             store.setDeviceName(res.optString("deviceName", store.getDeviceName()));
             store.setPinCode(res.optString("pinCode", store.getPinCode()));

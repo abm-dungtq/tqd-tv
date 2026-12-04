@@ -192,6 +192,16 @@ public final class DeviceStore {
         return Math.max(10, getPolicyJson().optInt("eyeCareIntervalMin", 20));
     }
 
+    public String getParentPhone() {
+        return getPolicyJson().optString("parentPhone", "").trim();
+    }
+
+    public boolean isToolEnabled(String key, boolean defaultVal) {
+        JSONObject tools = getPolicyJson().optJSONObject("kidsTools");
+        if (tools == null) return defaultVal;
+        return tools.optBoolean(key, defaultVal);
+    }
+
     public boolean isCurrentlyBedtime() {
         JSONObject p = getPolicyJson();
         Calendar cal = Calendar.getInstance();

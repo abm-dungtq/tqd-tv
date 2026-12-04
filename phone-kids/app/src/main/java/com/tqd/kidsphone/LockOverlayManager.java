@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,13 +16,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * Manages the transparent Lock Screen overlay (with Parent Request + PIN Pad)
+ * Manages the transparent Lock Screen overlay (with Parent Request + fixed LinearLayout PIN Pad)
  * and non-blocking top Banners (Parent messages, rewards, 20-20-20 eye-care).
  */
 public final class LockOverlayManager {
@@ -41,7 +41,11 @@ public final class LockOverlayManager {
     private TextView lockTitleView;
     private TextView lockSubView;
     private TextView requestStatusView;
+    private LinearLayout reqCardView;
     private LinearLayout pinSectionView;
+    private Button tabAskBtn;
+    private Button tabPinBtn;
+    private Button callParentBtn;
     private TextView pinDotsView;
     private TextView pinErrorView;
     private final StringBuilder enteredPin = new StringBuilder();
@@ -88,6 +92,7 @@ public final class LockOverlayManager {
                             ? "Nhờ bố mẹ duyệt thêm thời gian hoặc nhập PIN phụ huynh."
                             : ("Ứng dụng: " + activeBlockedLabel + " chưa được mở lúc này."));
                 }
+                refreshCallButtonVisibility();
                 updateRequestStatusText();
                 return;
             }
@@ -99,8 +104,9 @@ public final class LockOverlayManager {
             LinearLayout root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setGravity(Gravity.CENTER_HORIZONTAL);
-            root.setPadding(dp(22), dp(36), dp(22), dp(28));
-            scroll.addView(root);
+            root.setPadding(dp(20), dp(34), dp(20), dp(26));
+            scroll.addView(root, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             TextView badge = new TextView(ctx);
             badge.setText("🛡️ TQD KidGuard");
@@ -112,15 +118,15 @@ public final class LockOverlayManager {
 
             TextView icon = new TextView(ctx);
             icon.setText("⏳");
-            icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44);
+            icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40);
             icon.setGravity(Gravity.CENTER);
-            icon.setPadding(0, dp(10), 0, dp(4));
+            icon.setPadding(0, dp(8), 0, dp(2));
             root.addView(icon);
 
             lockTitleView = new TextView(ctx);
             lockTitleView.setText(reason);
             lockTitleView.setTextColor(Color.WHITE);
-            lockTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+            lockTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
             lockTitleView.setTypeface(Typeface.DEFAULT_BOLD);
             lockTitleView.setGravity(Gravity.CENTER);
             root.addView(lockTitleView);
@@ -130,49 +136,125 @@ public final class LockOverlayManager {
                     ? "Nhờ bố mẹ duyệt thêm thời gian hoặc nhập PIN phụ huynh."
                     : ("Ứng dụng: " + activeBlockedLabel + " chưa được mở lúc này."));
             lockSubView.setTextColor(Color.parseColor("#94A3B8"));
-            lockSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            lockSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             lockSubView.setGravity(Gravity.CENTER);
-            lockSubView.setPadding(0, dp(6), 0, dp(14));
+            lockSubView.setPadding(0, dp(4), 0, dp(10));
             root.addView(lockSubView);
 
             requestStatusView = new TextView(ctx);
             requestStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             requestStatusView.setTypeface(Typeface.DEFAULT_BOLD);
             requestStatusView.setGravity(Gravity.CENTER);
-            requestStatusView.setPadding(dp(12), dp(8), dp(12), dp(8));
+            requestStatusView.setPadding(dp(12), dp(6), dp(12), dp(8));
             updateRequestStatusText();
             root.addView(requestStatusView);
 
-            // Request card
-            LinearLayout reqCard = makeCard("#131A2B", "#3B82F6");
+            // 2-Tab Switcher: Ask Parent vs Enter PIN
+            LinearLayout tabRow = new LinearLayout(ctx);
+            tabRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            trLp.topMargin = dp(4);
+
+            tabAskBtn = makeActionButton("🙋 Xin bố mẹ", "#2563EB", v -> switchLockTab(false));
+            LinearLayout.LayoutParams t1Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            t1Lp.rightMargin = dp(6);
+            tabRow.addView(tabAskBtn, t1Lp);
+
+            tabPinBtn = makeActionButton("🔑 Nhập PIN", "#334155", v -> switchLockTab(true));
+            LinearLayout.LayoutParams t2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            t2Lp.leftMargin = dp(6);
+            tabRow.addView(tabPinBtn, t2Lp);
+            root.addView(tabRow, trLp);
+
+            // Tab A: Request Card
+            reqCardView = makeCard("#131A2B", "#3B82F6");
             TextView reqTitle = new TextView(ctx);
-            reqTitle.setText("🙋 Xin bố mẹ mở khóa / thêm giờ");
+            reqTitle.setText("🙋 Gửi yêu cầu tới bố mẹ");
             reqTitle.setTextColor(Color.parseColor("#E0F2FE"));
             reqTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             reqTitle.setTypeface(Typeface.DEFAULT_BOLD);
             reqTitle.setPadding(0, 0, 0, dp(10));
-            reqCard.addView(reqTitle);
+            reqCardView.addView(reqTitle);
 
-            reqCard.addView(makeActionButton("📖 Xin thêm +15 phút học bài", "#16A34A", v ->
+            reqCardView.addView(makeFullButton("📖 Xin thêm +15 phút học bài", "#16A34A", v ->
                     sendParentRequest("more_time", 15, "Con xin thêm 15 phút để học bài ạ")));
-            reqCard.addView(makeSpacer(8));
-            reqCard.addView(makeActionButton("🎮 Xin thêm +15 phút giải trí", "#2563EB", v ->
+            reqCardView.addView(makeSpacer(8));
+            reqCardView.addView(makeFullButton("🎮 Xin thêm +15 phút giải trí", "#2563EB", v ->
                     sendParentRequest("more_time", 15, "Con xin bố mẹ thêm 15 phút chơi nhé")));
-            reqCard.addView(makeSpacer(8));
-            reqCard.addView(makeActionButton("🔓 Xin mở khóa +30 phút", "#0284C7", v ->
+            reqCardView.addView(makeSpacer(8));
+            reqCardView.addView(makeFullButton("🔓 Xin mở khóa +30 phút", "#0284C7", v ->
                     sendParentRequest("unlock", 30, "Con xin bố mẹ mở khóa máy 30 phút ạ")));
 
             LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rcLp.topMargin = dp(8);
-            root.addView(reqCard, rcLp);
+            rcLp.topMargin = dp(10);
+            root.addView(reqCardView, rcLp);
 
-            // Home + Toggle PIN buttons
-            LinearLayout rowBtns = new LinearLayout(ctx);
-            rowBtns.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+            // Tab B: Fixed LinearLayout 3x4 PIN Pad
+            pinSectionView = makeCard("#0F172A", "#38BDF8");
+            pinSectionView.setVisibility(View.GONE);
+            LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rbLp.topMargin = dp(12);
+            psLp.topMargin = dp(10);
+
+            pinDotsView = new TextView(ctx);
+            pinDotsView.setText("○  ○  ○  ○");
+            pinDotsView.setTextColor(Color.WHITE);
+            pinDotsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+            pinDotsView.setGravity(Gravity.CENTER);
+            pinDotsView.setPadding(0, dp(4), 0, dp(4));
+            pinSectionView.addView(pinDotsView);
+
+            pinErrorView = new TextView(ctx);
+            pinErrorView.setText("Nhập mã PIN 4–6 số của Bố Mẹ");
+            pinErrorView.setTextColor(Color.parseColor("#94A3B8"));
+            pinErrorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            pinErrorView.setGravity(Gravity.CENTER);
+            pinErrorView.setPadding(0, 0, 0, dp(10));
+            pinSectionView.addView(pinErrorView);
+
+            String[][] rows = {
+                    {"1", "2", "3"},
+                    {"4", "5", "6"},
+                    {"7", "8", "9"},
+                    {"⌫", "0", "✓"}
+            };
+            for (String[] rKeys : rows) {
+                LinearLayout keyRow = new LinearLayout(ctx);
+                keyRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams krLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                krLp.topMargin = dp(6);
+                for (String k : rKeys) {
+                    Button kb = new Button(ctx);
+                    kb.setText(k);
+                    kb.setContentDescription("PIN_" + k);
+                    kb.setTextColor(Color.WHITE);
+                    kb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                    kb.setTypeface(Typeface.DEFAULT_BOLD);
+                    GradientDrawable bg = new GradientDrawable();
+                    if ("✓".equals(k)) bg.setColor(Color.parseColor("#16A34A"));
+                    else if ("⌫".equals(k)) bg.setColor(Color.parseColor("#7F1D1D"));
+                    else bg.setColor(Color.parseColor("#1E293B"));
+                    bg.setCornerRadius(dp(12));
+                    kb.setBackground(bg);
+                    kb.setOnClickListener(v -> onKeypadClick(k));
+
+                    LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, dp(54), 1f);
+                    klp.setMargins(dp(4), 0, dp(4), 0);
+                    keyRow.addView(kb, klp);
+                }
+                pinSectionView.addView(keyRow, krLp);
+            }
+            root.addView(pinSectionView, psLp);
+
+            // Bottom utility row: Back to Kids Home + Emergency Call Parent
+            LinearLayout utilRow = new LinearLayout(ctx);
+            utilRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams urLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            urLp.topMargin = dp(12);
 
             Button homeBtn = makeActionButton("🏠 Về Màn hình Trẻ em", "#1E293B", v -> {
                 Intent i = new Intent(ctx, MainActivity.class);
@@ -181,69 +263,25 @@ public final class LockOverlayManager {
                 hideLock();
             });
             LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            b1Lp.rightMargin = dp(6);
-            rowBtns.addView(homeBtn, b1Lp);
+            b1Lp.rightMargin = dp(5);
+            utilRow.addView(homeBtn, b1Lp);
 
-            Button pinToggleBtn = makeActionButton("🔑 Nhập PIN Phụ huynh", "#334155", v -> {
-                if (pinSectionView != null) {
-                    boolean show = pinSectionView.getVisibility() != View.VISIBLE;
-                    pinSectionView.setVisibility(show ? View.VISIBLE : View.GONE);
-                    enteredPin.setLength(0);
-                    refreshPinDots();
+            callParentBtn = makeActionButton("📞 Gọi Bố / Mẹ", "#15803D", v -> {
+                String phone = store.getParentPhone();
+                if (!phone.isEmpty()) {
+                    store.setTempUnlockUntilMs(System.currentTimeMillis() + 2 * 60000L);
+                    Intent dial = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone));
+                    dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(dial);
+                    hideLock();
                 }
             });
             LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            b2Lp.leftMargin = dp(6);
-            rowBtns.addView(pinToggleBtn, b2Lp);
-            root.addView(rowBtns, rbLp);
+            b2Lp.leftMargin = dp(5);
+            utilRow.addView(callParentBtn, b2Lp);
+            root.addView(utilRow, urLp);
 
-            // PIN Pad (collapsed by default)
-            pinSectionView = makeCard("#0F172A", "#475569");
-            pinSectionView.setVisibility(View.GONE);
-            LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            psLp.topMargin = dp(12);
-
-            pinDotsView = new TextView(ctx);
-            pinDotsView.setText("○  ○  ○  ○");
-            pinDotsView.setTextColor(Color.WHITE);
-            pinDotsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-            pinDotsView.setGravity(Gravity.CENTER);
-            pinDotsView.setPadding(0, dp(4), 0, dp(4));
-            pinSectionView.addView(pinDotsView);
-
-            pinErrorView = new TextView(ctx);
-            pinErrorView.setText("Nhập mã PIN 4–6 số của Bố Mẹ");
-            pinErrorView.setTextColor(Color.parseColor("#94A3B8"));
-            pinErrorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            pinErrorView.setGravity(Gravity.CENTER);
-            pinErrorView.setPadding(0, 0, 0, dp(8));
-            pinSectionView.addView(pinErrorView);
-
-            GridLayout pad = new GridLayout(ctx);
-            pad.setColumnCount(3);
-            pad.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
-            String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"};
-            for (String k : keys) {
-                Button kb = new Button(ctx);
-                kb.setText(k);
-                kb.setTextColor(Color.WHITE);
-                kb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-                kb.setTypeface(Typeface.DEFAULT_BOLD);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor("✓".equals(k) ? Color.parseColor("#16A34A") : Color.parseColor("#1E293B"));
-                bg.setCornerRadius(dp(12));
-                kb.setBackground(bg);
-                kb.setOnClickListener(v -> onKeypadClick(k));
-                GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-                glp.width = 0;
-                glp.height = dp(48);
-                glp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
-                glp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                pad.addView(kb, glp);
-            }
-            pinSectionView.addView(pad);
-            root.addView(pinSectionView, psLp);
+            refreshCallButtonVisibility();
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -260,36 +298,65 @@ public final class LockOverlayManager {
         });
     }
 
+    private void switchLockTab(boolean showPin) {
+        if (reqCardView != null) reqCardView.setVisibility(showPin ? View.GONE : View.VISIBLE);
+        if (pinSectionView != null) pinSectionView.setVisibility(showPin ? View.VISIBLE : View.GONE);
+        setButtonBg(tabAskBtn, showPin ? "#334155" : "#2563EB");
+        setButtonBg(tabPinBtn, showPin ? "#2563EB" : "#334155");
+        if (showPin) {
+            enteredPin.setLength(0);
+            refreshPinDots();
+            if (pinErrorView != null) {
+                pinErrorView.setText("Nhập mã PIN 4–6 số của Bố Mẹ");
+                pinErrorView.setTextColor(Color.parseColor("#94A3B8"));
+            }
+        }
+    }
+
+    private void refreshCallButtonVisibility() {
+        if (callParentBtn == null) return;
+        boolean show = store.isToolEnabled("callParent", true) && !store.getParentPhone().isEmpty();
+        callParentBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private void onKeypadClick(String k) {
         if ("⌫".equals(k)) {
             if (enteredPin.length() > 0) enteredPin.deleteCharAt(enteredPin.length() - 1);
             refreshPinDots();
-        } else if ("✓".equals(k)) {
-            if (enteredPin.toString().equals(store.getPinCode())) {
-                enteredPin.setLength(0);
-                store.setManualLocked(false, "");
-                store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
-                hideLock();
-                if (listener != null) listener.onPinUnlocked();
-                showBanner("🔓 Đã mở khóa Phụ huynh", "Tạm mở khóa trong 30 phút.", "#166534", 4000);
-            } else {
-                enteredPin.setLength(0);
-                refreshPinDots();
-                if (pinErrorView != null) {
-                    pinErrorView.setText("❌ Mã PIN không đúng, thử lại!");
-                    pinErrorView.setTextColor(Color.parseColor("#FCA5A5"));
-                }
-            }
-        } else if (enteredPin.length() < 6) {
+            return;
+        }
+        if ("✓".equals(k)) {
+            verifyEnteredPin(true);
+            return;
+        }
+        if (enteredPin.length() < 6) {
             enteredPin.append(k);
             refreshPinDots();
-            if (enteredPin.toString().equals(store.getPinCode())) {
-                enteredPin.setLength(0);
-                store.setManualLocked(false, "");
-                store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
-                hideLock();
-                if (listener != null) listener.onPinUnlocked();
-                showBanner("🔓 Đã mở khóa Phụ huynh", "Tạm mở khóa trong 30 phút.", "#166534", 4000);
+            if (pinErrorView != null) {
+                pinErrorView.setText("Đã nhập " + enteredPin.length() + " số...");
+                pinErrorView.setTextColor(Color.parseColor("#93C5FD"));
+            }
+            verifyEnteredPin(false);
+        }
+    }
+
+    private void verifyEnteredPin(boolean showErrorOnMismatch) {
+        String target = store.getPinCode();
+        if (enteredPin.toString().equals(target)) {
+            enteredPin.setLength(0);
+            store.setManualLocked(false, "");
+            store.setCountdownEndMs(0L);
+            store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
+            hideLock();
+            if (listener != null) listener.onPinUnlocked();
+            showBanner("🔓 Đã mở khóa Phụ huynh", "Tạm mở khóa trong 30 phút.", "#166534", 4000);
+        } else if (showErrorOnMismatch) {
+            int count = enteredPin.length();
+            enteredPin.setLength(0);
+            refreshPinDots();
+            if (pinErrorView != null) {
+                pinErrorView.setText("❌ Sai mã PIN (" + count + " số). Thử lại!");
+                pinErrorView.setTextColor(Color.parseColor("#FCA5A5"));
             }
         }
     }
@@ -297,7 +364,7 @@ public final class LockOverlayManager {
     private void refreshPinDots() {
         if (pinDotsView == null) return;
         StringBuilder sb = new StringBuilder();
-        int len = Math.max(4, enteredPin.length());
+        int len = Math.max(Math.max(4, store.getPinCode().length()), enteredPin.length());
         for (int i = 0; i < len; i++) {
             if (i > 0) sb.append("  ");
             sb.append(i < enteredPin.length() ? "●" : "○");
@@ -308,6 +375,7 @@ public final class LockOverlayManager {
     private void sendParentRequest(String reqType, int mins, String reason) {
         if (!store.isPaired()) {
             if (requestStatusView != null) {
+                requestStatusView.setVisibility(View.VISIBLE);
                 requestStatusView.setText("⚠️ Máy chưa ghép nối với tài khoản bố mẹ trên tv.tqd.me!");
                 requestStatusView.setTextColor(Color.parseColor("#FCA5A5"));
             }
@@ -353,6 +421,7 @@ public final class LockOverlayManager {
                 try { wm.removeView(lockView); } catch (Throwable ignored) {}
                 lockView = null;
                 pinSectionView = null;
+                reqCardView = null;
             }
         });
     }
@@ -433,15 +502,27 @@ public final class LockOverlayManager {
         b.setText(label);
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(12), dp(10), dp(12), dp(10));
+        b.setPadding(dp(10), dp(10), dp(10), dp(10));
+        setButtonBg(b, colorHex);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private Button makeFullButton(String label, String colorHex, View.OnClickListener click) {
+        Button b = makeActionButton(label, colorHex, click);
+        b.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return b;
+    }
+
+    private void setButtonBg(Button b, String colorHex) {
+        if (b == null) return;
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(Color.parseColor(colorHex));
         gd.setCornerRadius(dp(12));
         b.setBackground(gd);
-        b.setOnClickListener(click);
-        return b;
     }
 
     private View makeSpacer(int heightDp) {

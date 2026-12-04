@@ -410,10 +410,37 @@ async function sendParentMessageOnly() {
 }
 
 // Usage & Policy
+let policyDraftAllowed = new Set();
+let policyDraftBlocked = new Set();
+let policyDraftDeviceId = "";
+
+function openKidsCustomizer() {
+  switchMainTab("rules");
+  setTimeout(() => {
+    const el = document.getElementById("kidsCustomizerCard");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 60);
+}
+
+function getAllKnownDeviceApps(dev) {
+  const map = new Map();
+  const rtApps = (dev && dev.runtime && Array.isArray(dev.runtime.installedApps)) ? dev.runtime.installedApps : [];
+  rtApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
+  if (usageData && Array.isArray(usageData.apps)) {
+    usageData.apps.forEach(a => { if (a.pkg && !map.has(a.pkg)) map.set(a.pkg, a.label || a.pkg); });
+  }
+  const st = dev ? deviceMqttStates[dev.deviceId] : null;
+  if (st && Array.isArray(st.tabletApps)) {
+    st.tabletApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
+  }
+  return Array.from(map.entries()).map(([pkg, label]) => ({ pkg, label }));
+}
+
 function populatePolicyForm() {
   const dev = getActiveDevice();
   if (!dev) return;
   const pol = dev.policy || {};
+  const tools = pol.kidsTools || {};
   const lim = Number(dev.dailyLimitMin || 120);
   document.getElementById("polDailyLimit").value = lim;
   document.getElementById("polDailyLimitVal").textContent = lim + " phút";
@@ -425,6 +452,52 @@ function populatePolicyForm() {
   document.getElementById("polWeEnd").value = pol.bedtimeWeekendEnd || "07:00";
   document.getElementById("polEyeCare").checked = pol.eyeCareEnabled !== false;
   document.getElementById("polStrictWhitelist").checked = !!pol.strictWhitelist;
+
+  document.getElementById("polParentPhone").value = pol.parentPhone || "";
+  document.getElementById("toolCallParent").checked = tools.callParent !== false;
+  document.getElementById("toolPomodoro").checked = tools.pomodoro !== false;
+  document.getElementById("toolCalculator").checked = tools.calculator !== false;
+  document.getElementById("toolClock").checked = tools.clock !== false;
+  document.getElementById("toolCamera").checked = !!tools.camera;
+  document.getElementById("toolAskTime").checked = tools.askTime !== false;
+  document.getElementById("toolRewards").checked = tools.rewards !== false;
+
+  policyDraftDeviceId = dev.deviceId;
+  policyDraftAllowed = new Set(pol.allowedPackages || []);
+  policyDraftBlocked = new Set(pol.blockedPackages || []);
+  renderPolicyApps();
+}
+
+function presetPolicyApps(mode) {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(16);
+  const all = getAllKnownDeviceApps(dev);
+  const gameRe = /roblox|freefire|trill|musically|tiktok|facebook|katana|orca|lazada|blockblast|stickwar|game/i;
+  const studyRe = /duolingo|chess|docs|editors|chatgpt|calculator|calendar|notepad|clock|deskclock|translate|dictionary/i;
+
+  policyDraftAllowed = new Set();
+  policyDraftBlocked = new Set();
+
+  if (mode === "all") {
+    document.getElementById("polStrictWhitelist").checked = false;
+    all.forEach(a => policyDraftAllowed.add(a.pkg));
+    showToast("✅ Đã chọn cho phép tất cả ứng dụng");
+  } else if (mode === "study") {
+    document.getElementById("polStrictWhitelist").checked = true;
+    all.forEach(a => {
+      if (studyRe.test(a.pkg) || studyRe.test(a.label)) policyDraftAllowed.add(a.pkg);
+      else policyDraftBlocked.add(a.pkg);
+    });
+    showToast("📚 Đã bật Chế độ Trẻ em — chỉ cho mở app học tập & công cụ");
+  } else if (mode === "nogames") {
+    document.getElementById("polStrictWhitelist").checked = false;
+    all.forEach(a => {
+      if (gameRe.test(a.pkg) || gameRe.test(a.label)) policyDraftBlocked.add(a.pkg);
+      else policyDraftAllowed.add(a.pkg);
+    });
+    showToast("🚫 Đã đánh dấu chặn Game & Mạng xã hội");
+  }
   renderPolicyApps();
 }
 
@@ -432,25 +505,16 @@ function renderPolicyApps() {
   const dev = getActiveDevice();
   const wrap = document.getElementById("policyAppsList");
   if (!dev || !wrap) return;
-  const pol = dev.policy || {};
-  const allowed = new Set(pol.allowedPackages || []);
-  const blocked = new Set(pol.blockedPackages || []);
+  if (policyDraftDeviceId !== dev.deviceId) {
+    const pol = dev.policy || {};
+    policyDraftDeviceId = dev.deviceId;
+    policyDraftAllowed = new Set(pol.allowedPackages || []);
+    policyDraftBlocked = new Set(pol.blockedPackages || []);
+  }
+  const strict = document.getElementById("polStrictWhitelist").checked;
   const filter = (document.getElementById("appSearchInput").value || "").trim().toLowerCase();
 
-  // Merge installedApps from runtime + usageData apps + MQTT tabletApps
-  const map = new Map();
-  const rtApps = (dev.runtime && Array.isArray(dev.runtime.installedApps)) ? dev.runtime.installedApps : [];
-  rtApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
-  if (usageData && Array.isArray(usageData.apps)) {
-    usageData.apps.forEach(a => { if (a.pkg && !map.has(a.pkg)) map.set(a.pkg, a.label || a.pkg); });
-  }
-  const st = deviceMqttStates[dev.deviceId];
-  if (st && Array.isArray(st.tabletApps)) {
-    st.tabletApps.forEach(a => { if (a.pkg) map.set(a.pkg, a.label || a.pkg); });
-  }
-
-  const list = Array.from(map.entries())
-    .map(([pkg, label]) => ({ pkg, label }))
+  const list = getAllKnownDeviceApps(dev)
     .filter(x => !filter || x.label.toLowerCase().includes(filter) || x.pkg.toLowerCase().includes(filter));
 
   wrap.innerHTML = "";
@@ -477,8 +541,16 @@ function renderPolicyApps() {
     chk.style.width = "19px";
     chk.style.height = "19px";
     chk.style.accentColor = "#22c55e";
-    chk.checked = pol.strictWhitelist ? allowed.has(a.pkg) : !blocked.has(a.pkg);
-    chk.setAttribute("data-pkg", a.pkg);
+    chk.checked = strict ? policyDraftAllowed.has(a.pkg) : !policyDraftBlocked.has(a.pkg);
+    chk.onchange = () => {
+      if (chk.checked) {
+        policyDraftAllowed.add(a.pkg);
+        policyDraftBlocked.delete(a.pkg);
+      } else {
+        policyDraftAllowed.delete(a.pkg);
+        policyDraftBlocked.add(a.pkg);
+      }
+    };
 
     row.appendChild(left);
     row.appendChild(chk);
@@ -492,14 +564,21 @@ async function saveDevicePolicy() {
   hap(18);
   const dailyLimitMin = parseInt(document.getElementById("polDailyLimit").value || "120", 10);
   const strictWhitelist = document.getElementById("polStrictWhitelist").checked;
+  const allApps = getAllKnownDeviceApps(dev);
 
+  // Sync draft sets for apps that haven't been explicitly checked yet when not strict
   const allowedPackages = [];
   const blockedPackages = [];
-  document.querySelectorAll("#policyAppsList input[data-pkg]").forEach(inp => {
-    const pkg = inp.getAttribute("data-pkg");
-    if (inp.checked) allowedPackages.push(pkg);
-    else blockedPackages.push(pkg);
-  });
+  if (allApps.length > 0) {
+    allApps.forEach(a => {
+      const isAllowed = strictWhitelist ? policyDraftAllowed.has(a.pkg) : !policyDraftBlocked.has(a.pkg);
+      if (isAllowed) allowedPackages.push(a.pkg);
+      else blockedPackages.push(a.pkg);
+    });
+  } else {
+    policyDraftAllowed.forEach(p => allowedPackages.push(p));
+    policyDraftBlocked.forEach(p => blockedPackages.push(p));
+  }
 
   const policy = {
     bedtimeWeekdayEnabled: document.getElementById("polWdEnable").checked,
@@ -511,8 +590,18 @@ async function saveDevicePolicy() {
     eyeCareEnabled: document.getElementById("polEyeCare").checked,
     eyeCareIntervalMin: 20,
     strictWhitelist,
-    allowedPackages: allowedPackages.length ? allowedPackages : (dev.policy && dev.policy.allowedPackages) || [],
-    blockedPackages: blockedPackages.length || document.querySelectorAll("#policyAppsList input[data-pkg]").length ? blockedPackages : (dev.policy && dev.policy.blockedPackages) || []
+    parentPhone: (document.getElementById("polParentPhone").value || "").trim(),
+    kidsTools: {
+      callParent: document.getElementById("toolCallParent").checked,
+      pomodoro: document.getElementById("toolPomodoro").checked,
+      calculator: document.getElementById("toolCalculator").checked,
+      camera: document.getElementById("toolCamera").checked,
+      clock: document.getElementById("toolClock").checked,
+      askTime: document.getElementById("toolAskTime").checked,
+      rewards: document.getElementById("toolRewards").checked
+    },
+    allowedPackages,
+    blockedPackages
   };
 
   sendCloudCmd({ type: "schedule", enabled: policy.bedtimeWeekdayEnabled, start: policy.bedtimeWeekdayStart, end: policy.bedtimeWeekdayEnd });
@@ -527,7 +616,7 @@ async function saveDevicePolicy() {
   }
   userDevices = data.devices || userDevices;
   renderActiveDeviceState();
-  showToast("✅ Đã lưu quy tắc & đồng bộ xuống máy của con!");
+  showToast("✅ Đã lưu Màn hình Trẻ em & đồng bộ xuống máy của con!");
 }
 
 async function refreshUsageData() {

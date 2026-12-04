@@ -9,7 +9,7 @@ const PORT = 18787;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 async function req(p, opts = {}) {
-  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const headers = { "Content-Type": "application/json", Connection: "close", ...(opts.headers || {}) };
   if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
   const res = await fetch(BASE + p, {
     method: opts.method || "GET",

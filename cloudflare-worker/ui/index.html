@@ -82,11 +82,21 @@
     </div>
 
     <div class="card">
-      <div class="sec-title">📥 Tải Ứng Dụng Cho Thiết Bị Của Con</div>
+      <div class="sec-title">
+        <span>📥 Tải &amp; Cài Lên Máy Của Con / Người Khác</span>
+        <button type="button" class="btn sm ghost" onclick="copyText('https://tv.tqd.me/phone.apk')">📋 Copy link APK</button>
+      </div>
       <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại Android)</span></span><span>⬇️</span></a>
       <a class="dl-link" href="/tablet.apk"><span>📱 TQD Tablet Guard.apk <span class="muted">(Máy tính bảng)</span></span><span>⬇️</span></a>
       <a class="dl-link" href="/tv.apk"><span>📺 TQD TV Launcher.apk <span class="muted">(Android TV)</span></span><span>⬇️</span></a>
-      <a class="dl-link" href="/huongdan.html"><span>📖 Hướng dẫn cài đặt chi tiết</span><span>👉</span></a>
+      <div class="muted" style="margin-top:10px;line-height:1.5;background:rgba(7,11,20,0.55);padding:9px 11px;border-radius:11px;border:1px solid var(--border)">
+        <b>📲 Cách cài sang điện thoại bất kỳ (không cần máy tính):</b><br>
+        1. Mở Chrome trên máy đó, vào <b>tv.tqd.me/phone.apk</b> (hoặc gửi link qua Zalo).<br>
+        2. Mở file tải về → Bật <b>Cho phép nguồn này</b> (nếu Play Protect hỏi, bấm <b>Chi tiết khác → Vẫn cài đặt</b>).<br>
+        3. Mở app → Cấp <b>2 quyền</b> (Thống kê sử dụng &amp; Hiển thị trên app khác).<br>
+        4. Lấy <b>Mã 6 số</b> trên máy đó nhập vào nút <b>➕ Ghép máy</b> trên web này.
+      </div>
+      <a class="dl-link" href="/huongdan.html"><span>📖 Hướng dẫn chi tiết (Sony, TCL, Xiaomi, Huawei...)</span><span>👉</span></a>
     </div>
   </div>
 
@@ -199,6 +209,7 @@
             <button type="button" class="btn primary sm" onclick="quickCommand('grant_time', 15)">➕ +15 phút</button>
             <button type="button" class="btn primary sm" onclick="quickCommand('grant_time', 30)">➕ +30 phút</button>
           </div>
+          <button type="button" class="btn ghost full sm" style="margin-top:8px" onclick="openKidsCustomizer()">🧩 Chọn App &amp; Tool hiển thị trên Màn hình Trẻ em →</button>
         </div>
 
         <!-- Message & Timer Card -->
@@ -345,19 +356,68 @@
         <button type="button" class="btn primary full" style="margin-top:8px" onclick="saveDevicePolicy()">💾 Lưu Quy Tắc &amp; Đồng Bộ Xuống Máy</button>
       </div>
 
-      <div class="card" style="margin-top:12px">
+      <div id="kidsCustomizerCard" class="card highlight" style="margin-top:12px">
         <div class="sec-title">
-          <span>📱 Ứng Dụng Được Phép / Bị Chặn</span>
-          <button type="button" class="btn sm ghost" onclick="saveDevicePolicy()">💾 Lưu App</button>
+          <span>🧩 Tùy Chỉnh Màn Hình Trẻ Em (Tools &amp; App)</span>
+          <button type="button" class="btn sm ok" onclick="saveDevicePolicy()">💾 Lưu &amp; Đồng Bộ</button>
+        </div>
+
+        <div class="muted" style="margin-bottom:8px">
+          <b>1. Công cụ tích hợp cho con dùng trên màn hình chính:</b>
+        </div>
+        <div class="field">
+          <label for="polParentPhone">📞 SĐT Bố / Mẹ (cho phép con gọi nhanh kể cả khi máy khóa)</label>
+          <input id="polParentPhone" class="inp" type="tel" placeholder="VD: 0912345678">
+        </div>
+        <div class="grid-2" style="margin-bottom:10px">
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">📞 Gọi Bố/Mẹ</span>
+            <input id="toolCallParent" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">🍅 Tập trung 25p</span>
+            <input id="toolPomodoro" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">🧮 Máy tính</span>
+            <input id="toolCalculator" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">⏰ Đồng hồ</span>
+            <input id="toolClock" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">📷 Máy ảnh</span>
+            <input id="toolCamera" type="checkbox">
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">🙋 Xin thêm giờ</span>
+            <input id="toolAskTime" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border);grid-column:span 2">
+            <span style="font-size:12px;font-weight:700">🏆 Hiện bảng Nhiệm vụ thưởng giờ</span>
+            <input id="toolRewards" type="checkbox" checked>
+          </label>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:10px 0">
+        <div class="muted" style="margin-bottom:6px">
+          <b>2. Ứng dụng được phép hiển thị &amp; mở:</b>
         </div>
         <div class="switch-row" style="margin-bottom:8px">
-          <label for="polStrictWhitelist" style="font-weight:700;font-size:12.5px">🛡️ Chế độ Trẻ em (chỉ cho mở app đã tích bên dưới)</label>
-          <input id="polStrictWhitelist" type="checkbox">
+          <label for="polStrictWhitelist" style="font-weight:700;font-size:12.5px">🛡️ Chế độ Trẻ em (chỉ hiện &amp; cho mở app đã tích bên dưới)</label>
+          <input id="polStrictWhitelist" type="checkbox" onchange="renderPolicyApps()">
+        </div>
+        <div class="grid-3" style="margin-bottom:8px">
+          <button type="button" class="btn sm ok" onclick="presetPolicyApps('all')">✅ Chọn tất cả</button>
+          <button type="button" class="btn sm primary" onclick="presetPolicyApps('study')">📚 Chỉ học tập</button>
+          <button type="button" class="btn sm danger" onclick="presetPolicyApps('nogames')">🚫 Tắt Game/MXH</button>
         </div>
         <input id="appSearchInput" class="inp" type="text" placeholder="Tìm tên ứng dụng..." style="margin-bottom:8px" oninput="renderPolicyApps()">
         <div id="policyAppsList" class="app-list">
           <div class="muted">Chờ thiết bị đồng bộ danh sách ứng dụng...</div>
         </div>
+        <button type="button" class="btn ok full" style="margin-top:10px" onclick="saveDevicePolicy()">💾 Lưu Màn Hình Trẻ Em &amp; Đồng Bộ Xuống Máy</button>
       </div>
     </div>
 
@@ -456,11 +516,21 @@
 
       <!-- Downloads -->
       <div class="card" style="margin-top:12px">
-        <div class="sec-title">📥 Tải Ứng Dụng &amp; Hướng Dẫn</div>
+        <div class="sec-title">
+          <span>📥 Tải &amp; Cài Lên Máy Khác (Không Cần Cáp)</span>
+          <button type="button" class="btn sm ghost" onclick="copyText('https://tv.tqd.me/phone.apk')">📋 Copy link APK</button>
+        </div>
         <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại trẻ em)</span></span><span>⬇️</span></a>
         <a class="dl-link" href="/tablet.apk"><span>📱 TQD Tablet Guard.apk <span class="muted">(Máy tính bảng)</span></span><span>⬇️</span></a>
         <a class="dl-link" href="/tv.apk"><span>📺 TQD TV Launcher.apk <span class="muted">(Android TV)</span></span><span>⬇️</span></a>
-        <a class="dl-link" href="/huongdan.html"><span>📖 Hướng dẫn cài đặt &amp; sử dụng</span><span>👉</span></a>
+        <div class="muted" style="margin-top:10px;line-height:1.5;background:rgba(7,11,20,0.55);padding:9px 11px;border-radius:11px;border:1px solid var(--border)">
+          <b>📲 4 bước cài lên điện thoại của con hoặc người thân:</b><br>
+          1. Gửi link <b>https://tv.tqd.me/phone.apk</b> qua Zalo/Tin nhắn rồi mở trên máy đó để tải về.<br>
+          2. Bấm mở file <code>tqd-kids-phone.apk</code> → Bật <b>Cho phép cài ứng dụng không rõ nguồn gốc</b> (nếu Play Protect cảnh báo, chạm <b>Chi tiết khác → Vẫn cài đặt</b>).<br>
+          3. Mở app <b>TQD KidGuard</b> vừa cài → Bấm cấp đủ 2 quyền trên màn hình đỏ.<br>
+          4. Bấm <b>➕ Ghép máy</b> ở góc trên web này → Nhập <b>Mã 6 số</b> trên máy đó (mặc định PIN mở khóa là PIN tài khoản của bạn).
+        </div>
+        <a class="dl-link" href="/huongdan.html"><span>📖 Hướng dẫn chi tiết cho mọi dòng Tivi &amp; Máy Android</span><span>👉</span></a>
       </div>
 
       <!-- Admin Panel (Admin role only) -->

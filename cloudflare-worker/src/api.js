@@ -182,7 +182,33 @@ function defaultPolicy() {
     bedtimeWeekendEnd: "07:00",
     eyeCareEnabled: true,
     eyeCareIntervalMin: 20,
-    strictWhitelist: false
+    strictWhitelist: false,
+    parentPhone: "",
+    kidsTools: {
+      callParent: true,
+      pomodoro: true,
+      calculator: true,
+      camera: false,
+      clock: true,
+      askTime: true,
+      rewards: true
+    }
+  };
+}
+
+function mergePolicy(existingRaw, overrideObj) {
+  const def = defaultPolicy();
+  const existing = typeof existingRaw === "string" ? safeJsonParse(existingRaw, {}) : (existingRaw && typeof existingRaw === "object" ? existingRaw : {});
+  const ov = overrideObj && typeof overrideObj === "object" ? overrideObj : {};
+  return {
+    ...def,
+    ...existing,
+    ...ov,
+    kidsTools: {
+      ...def.kidsTools,
+      ...(existing.kidsTools && typeof existing.kidsTools === "object" ? existing.kidsTools : {}),
+      ...(ov.kidsTools && typeof ov.kidsTools === "object" ? ov.kidsTools : {})
+    }
   };
 }
 
@@ -450,7 +476,7 @@ async function listDevicesForUser(db, userId) {
     isLocked: !!d.isLocked,
     dailyLimitMin: Number(d.dailyLimitMin ?? 120),
     usedTodayMin: Number(d.usedTodayMin ?? 0),
-    policy: { ...defaultPolicy(), ...safeJsonParse(d.policyJson, {}) },
+    policy: mergePolicy(d.policyJson),
     runtime: safeJsonParse(d.runtimeJson, {}),
     lastSeenAt: Number(d.lastSeenAt || 0),
     createdAt: Number(d.createdAt || 0)
@@ -1134,7 +1160,7 @@ export default {
             deviceName: row.device_name,
             pinCode: row.pin_code || "1601",
             dailyLimitMin: Number(row.daily_limit_min ?? 120),
-            policy: { ...defaultPolicy(), ...safeJsonParse(row.policy_json, {}) },
+            policy: mergePolicy(row.policy_json),
             subscriptionActive,
             subscriptionStatus,
             commands: pendingCmds.map(c => ({
@@ -1306,11 +1332,7 @@ export default {
           if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
 
           const dailyLimitMin = Math.max(10, Math.min(720, parseInt(body.dailyLimitMin ?? devRow.daily_limit_min ?? "120", 10) || 120));
-          const mergedPolicy = {
-            ...defaultPolicy(),
-            ...safeJsonParse(devRow.policy_json, {}),
-            ...(body.policy && typeof body.policy === "object" ? body.policy : {})
-          };
+          const mergedPolicy = mergePolicy(devRow.policy_json, body.policy);
 
           await db.prepare(
             "UPDATE devices SET daily_limit_min = ?1, policy_json = ?2 WHERE device_id = ?3"

@@ -14,6 +14,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CountDownTimer;
+import android.provider.AlarmClock;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -23,7 +26,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -33,10 +35,11 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
- * Transparent Kids Home Launcher & Parental Status Screen for Android Phones.
+ * Transparent Kids Home Launcher & Parental Status Screen with Parent-Configurable Kids Tools.
  */
 public final class MainActivity extends Activity {
 
@@ -45,12 +48,15 @@ public final class MainActivity extends Activity {
     private TextView pairBannerView;
     private TextView timeSummaryView;
     private ProgressBar timeProgress;
+    private Button askTimeBtn;
     private LinearLayout permsCard;
     private Button btnUsagePerm;
     private Button btnOverlayPerm;
+    private LinearLayout toolsCard;
+    private LinearLayout toolsContainer;
     private LinearLayout rewardsCard;
     private TextView rewardsTextView;
-    private GridLayout appsGrid;
+    private LinearLayout appsContainer;
 
     private final BroadcastReceiver uiReceiver = new BroadcastReceiver() {
         @Override
@@ -118,7 +124,8 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(22), dp(16), dp(26));
-        scroll.addView(root);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Top Bar
         LinearLayout topRow = new LinearLayout(this);
@@ -152,7 +159,7 @@ public final class MainActivity extends Activity {
 
         pairBannerView = new TextView(this);
         pairBannerView.setTextColor(Color.parseColor("#FDE68A"));
-        pairBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        pairBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         pairBannerView.setTypeface(Typeface.DEFAULT_BOLD);
         pairBannerView.setPadding(0, 0, 0, dp(8));
         statusCard.addView(pairBannerView);
@@ -174,10 +181,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qrLp.topMargin = dp(12);
 
-        Button askBtn = makeBtn("🙋 Xin thêm giờ", "#2563EB", v -> openQuickRequestDialog());
+        askTimeBtn = makeBtn("🙋 Xin thêm giờ", "#2563EB", v -> openQuickRequestDialog());
         LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         abLp.rightMargin = dp(6);
-        quickRow.addView(askBtn, abLp);
+        quickRow.addView(askTimeBtn, abLp);
 
         Button syncBtn = makeBtn("🔄 Đồng bộ", "#0F172A", v -> {
             Intent si = new Intent(this, KidsGuardService.class);
@@ -204,9 +211,7 @@ public final class MainActivity extends Activity {
         permsCard.addView(permHead);
 
         btnUsagePerm = makeBtn("1. Cấp quyền Thống kê sử dụng", "#B91C1C", v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-            } catch (Throwable ignored) {}
+            try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
         });
         LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         upLp.topMargin = dp(8);
@@ -223,6 +228,23 @@ public final class MainActivity extends Activity {
         opLp.topMargin = dp(8);
         permsCard.addView(btnOverlayPerm, opLp);
         root.addView(permsCard, pcLp);
+
+        // Configurable Kids Tools Card
+        toolsCard = makeCard("#0F172A", "#06B6D4");
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tcLp.topMargin = dp(12);
+        TextView toolsHead = new TextView(this);
+        toolsHead.setText("🧰 Công cụ học tập & tiện ích của con");
+        toolsHead.setTextColor(Color.parseColor("#7DD3FC"));
+        toolsHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        toolsHead.setTypeface(Typeface.DEFAULT_BOLD);
+        toolsHead.setPadding(0, 0, 0, dp(8));
+        toolsCard.addView(toolsHead);
+
+        toolsContainer = new LinearLayout(this);
+        toolsContainer.setOrientation(LinearLayout.VERTICAL);
+        toolsCard.addView(toolsContainer);
+        root.addView(toolsCard, tcLp);
 
         // Open Rewards Card
         rewardsCard = makeCard("#102A1C", "#22C55E");
@@ -251,10 +273,10 @@ public final class MainActivity extends Activity {
         appsTitle.setPadding(0, dp(16), 0, dp(8));
         root.addView(appsTitle);
 
-        appsGrid = new GridLayout(this);
-        appsGrid.setColumnCount(3);
-        appsGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
-        root.addView(appsGrid);
+        appsContainer = new LinearLayout(this);
+        appsContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(appsContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(scroll);
     }
@@ -281,14 +303,18 @@ public final class MainActivity extends Activity {
         timeSummaryView.setText("⏱️ Đã dùng: " + used + " / " + totalLimit + " phút  •  Còn lại: " + rem + " phút");
         timeProgress.setProgress(Math.min(100, (used * 100) / Math.max(1, totalLimit)));
 
+        askTimeBtn.setVisibility(store.isToolEnabled("askTime", true) ? View.VISIBLE : View.GONE);
+
         boolean hasUsage = UsageTracker.hasUsageAccess(this);
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
         permsCard.setVisibility((hasUsage && hasOverlay) ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
 
+        populateToolsSection();
+
         List<String> rewards = store.getOpenRewardTitles();
-        if (rewards.isEmpty()) {
+        if (rewards.isEmpty() || !store.isToolEnabled("rewards", true)) {
             rewardsCard.setVisibility(View.GONE);
         } else {
             rewardsCard.setVisibility(View.VISIBLE);
@@ -303,8 +329,144 @@ public final class MainActivity extends Activity {
         populateAppsGrid();
     }
 
+    private void populateToolsSection() {
+        toolsContainer.removeAllViews();
+        List<Button> buttons = new ArrayList<>();
+
+        if (store.isToolEnabled("callParent", true)) {
+            buttons.add(makeBtn("📞 Gọi Bố / Mẹ", "#15803D", v -> launchCallParent()));
+        }
+        if (store.isToolEnabled("pomodoro", true)) {
+            buttons.add(makeBtn("🍅 Tập trung 25p", "#1D4ED8", v -> openPomodoroDialog()));
+        }
+        if (store.isToolEnabled("calculator", true)) {
+            buttons.add(makeBtn("🧮 Máy tính", "#334155", v -> launchUtilityApp("calculator", Intent.CATEGORY_APP_CALCULATOR)));
+        }
+        if (store.isToolEnabled("clock", true)) {
+            buttons.add(makeBtn("⏰ Đồng hồ", "#334155", v -> launchClockApp()));
+        }
+        if (store.isToolEnabled("camera", false)) {
+            buttons.add(makeBtn("📷 Máy ảnh", "#0284C7", v -> launchCameraApp()));
+        }
+
+        if (buttons.isEmpty()) {
+            toolsCard.setVisibility(View.GONE);
+            return;
+        }
+        toolsCard.setVisibility(View.VISIBLE);
+
+        for (int i = 0; i < buttons.size(); i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rlp.topMargin = dp(8);
+
+            Button b1 = buttons.get(i);
+            LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i + 1 < buttons.size()) p1.rightMargin = dp(4);
+            row.addView(b1, p1);
+
+            if (i + 1 < buttons.size()) {
+                Button b2 = buttons.get(i + 1);
+                LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                p2.leftMargin = dp(4);
+                row.addView(b2, p2);
+            }
+            toolsContainer.addView(row, rlp);
+        }
+    }
+
+    private void launchCallParent() {
+        String phone = store.getParentPhone();
+        if (phone.isEmpty()) {
+            Toast.makeText(this, "Bố mẹ hãy nhập SĐT trong tab Thống kê trên tv.tqd.me nhé!", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            Intent dial = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone));
+            dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(dial);
+        } catch (Throwable e) {
+            Toast.makeText(this, "Không mở được trình gọi điện", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openPomodoroDialog() {
+        final TextView timerTv = new TextView(this);
+        timerTv.setText("25:00");
+        timerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42);
+        timerTv.setTypeface(Typeface.DEFAULT_BOLD);
+        timerTv.setGravity(Gravity.CENTER);
+        timerTv.setPadding(dp(16), dp(24), dp(16), dp(16));
+
+        final CountDownTimer[] holder = new CountDownTimer[1];
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("🍅 Đồng hồ tập trung học 25 phút")
+                .setMessage("Cố gắng hoàn thành bài học trước khi đồng hồ về 00:00 nhé con!")
+                .setView(timerTv)
+                .setNegativeButton("Đóng", (d, w) -> {
+                    if (holder[0] != null) holder[0].cancel();
+                })
+                .create();
+        dlg.setOnDismissListener(d -> {
+            if (holder[0] != null) holder[0].cancel();
+        });
+        holder[0] = new CountDownTimer(25 * 60000L, 1000L) {
+            @Override
+            public void onTick(long ms) {
+                long s = ms / 1000L;
+                timerTv.setText(String.format(Locale.US, "%02d:%02d", s / 60, s % 60));
+            }
+
+            @Override
+            public void onFinish() {
+                timerTv.setText("00:00 🎉");
+                Toast.makeText(MainActivity.this, "🎉 Tuyệt vời! Con đã hoàn thành 25 phút học tập trung!", Toast.LENGTH_LONG).show();
+            }
+        }.start();
+        dlg.show();
+    }
+
+    private void launchUtilityApp(String pkgHint, String category) {
+        try {
+            Intent cat = new Intent(Intent.ACTION_MAIN);
+            cat.addCategory(category);
+            cat.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(cat);
+            return;
+        } catch (Throwable ignored) {}
+        for (UsageTracker.AppItem item : UsageTracker.getInstalledLaunchableApps(this)) {
+            if (item.pkg.toLowerCase(Locale.US).contains(pkgHint)) {
+                launchAllowedApp(item.pkg);
+                return;
+            }
+        }
+        Toast.makeText(this, "Không tìm thấy công cụ này trên máy", Toast.LENGTH_SHORT).show();
+    }
+
+    private void launchClockApp() {
+        try {
+            Intent i = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return;
+        } catch (Throwable ignored) {}
+        launchUtilityApp("clock", Intent.CATEGORY_LAUNCHER);
+    }
+
+    private void launchCameraApp() {
+        try {
+            Intent i = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable e) {
+            launchUtilityApp("camera", Intent.CATEGORY_LAUNCHER);
+        }
+    }
+
     private void populateAppsGrid() {
-        appsGrid.removeAllViews();
+        appsContainer.removeAllViews();
         List<UsageTracker.AppItem> all = UsageTracker.getInstalledLaunchableApps(this);
         boolean strict = store.isPaired() && store.isSubscriptionActive() && store.isStrictWhitelist();
         Set<String> allowed = store.getAllowedPackages();
@@ -319,43 +481,66 @@ public final class MainActivity extends Activity {
             }
         }
 
+        if (visible.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Chưa có ứng dụng nào được chọn mở. Bố mẹ có thể bật app trong tab Thống kê trên https://tv.tqd.me.");
+            empty.setTextColor(Color.parseColor("#94A3B8"));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            appsContainer.addView(empty);
+            return;
+        }
+
         PackageManager pm = getPackageManager();
-        for (UsageTracker.AppItem app : visible) {
-            LinearLayout tile = new LinearLayout(this);
-            tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setGravity(Gravity.CENTER);
-            tile.setPadding(dp(8), dp(12), dp(8), dp(10));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#131A2B"));
-            bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(1), Color.parseColor("#26324B"));
-            tile.setBackground(bg);
+        for (int i = 0; i < visible.size(); i += 3) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rlp.topMargin = dp(8);
 
-            ImageView iv = new ImageView(this);
-            try {
-                Drawable icon = pm.getApplicationIcon(app.pkg);
-                iv.setImageDrawable(icon);
-            } catch (Throwable ignored) {}
-            tile.addView(iv, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            for (int col = 0; col < 3; col++) {
+                int idx = i + col;
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.setMargins(dp(4), 0, dp(4), 0);
 
-            TextView tv = new TextView(this);
-            tv.setText(app.label);
-            tv.setTextColor(Color.WHITE);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            tv.setMaxLines(2);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(6), 0, 0);
-            tile.addView(tv);
+                if (idx >= visible.size()) {
+                    View spacer = new View(this);
+                    row.addView(spacer, clp);
+                    continue;
+                }
 
-            tile.setOnClickListener(v -> launchAllowedApp(app.pkg));
+                UsageTracker.AppItem app = visible.get(idx);
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER);
+                tile.setPadding(dp(8), dp(12), dp(8), dp(10));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#131A2B"));
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(1), Color.parseColor("#26324B"));
+                tile.setBackground(bg);
 
-            GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
-            glp.width = 0;
-            glp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            glp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
-            glp.setMargins(dp(5), dp(5), dp(5), dp(5));
-            appsGrid.addView(tile, glp);
+                ImageView iv = new ImageView(this);
+                try {
+                    Drawable icon = pm.getApplicationIcon(app.pkg);
+                    iv.setImageDrawable(icon);
+                } catch (Throwable ignored) {}
+                tile.addView(iv, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+                TextView tv = new TextView(this);
+                tv.setText(app.label);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                tv.setMaxLines(2);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setGravity(Gravity.CENTER);
+                tv.setPadding(0, dp(6), 0, 0);
+                tile.addView(tv);
+
+                tile.setOnClickListener(v -> launchAllowedApp(app.pkg));
+                row.addView(tile, clp);
+            }
+            appsContainer.addView(row, rlp);
         }
     }
 
@@ -400,7 +585,7 @@ public final class MainActivity extends Activity {
     private void showParentPinPrompt() {
         EditText inp = new EditText(this);
         inp.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        inp.setHint("Nhập mã PIN (mặc định 1601)");
+        inp.setHint("Nhập mã PIN 4–6 số (mặc định 1601)");
         new AlertDialog.Builder(this)
                 .setTitle("🔐 Xác nhận Phụ huynh")
                 .setView(inp)
@@ -408,7 +593,7 @@ public final class MainActivity extends Activity {
                     if (inp.getText().toString().trim().equals(store.getPinCode())) {
                         showParentMenuDialog();
                     } else {
-                        Toast.makeText(this, "❌ Mã PIN không đúng!", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "❌ Mã PIN không đúng! (PIN đồng bộ theo tài khoản tv.tqd.me)", Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNegativeButton("Hủy", null)
@@ -466,7 +651,7 @@ public final class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(12), dp(9), dp(12), dp(9));
+        b.setPadding(dp(10), dp(9), dp(10), dp(9));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(Color.parseColor(colorHex));
         gd.setCornerRadius(dp(11));
