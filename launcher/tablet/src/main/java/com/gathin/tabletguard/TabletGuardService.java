@@ -39,6 +39,7 @@ public final class TabletGuardService extends Service {
     public static final String ACTION_ENFORCE_ESCAPE = "com.gathin.tabletguard.ENFORCE_ESCAPE";
     public static final String ACTION_UPDATE_UI = "com.gathin.tabletguard.UI_UPDATED";
     public static final String ACTION_LOCK_TASK_SYNC = "com.gathin.tabletguard.LOCK_TASK_SYNC";
+    public static final String ACTION_HOME_RESUMED = "com.gathin.tabletguard.HOME_RESUMED";
 
     private static final String CHANNEL_ID = "tqd_tablet_guard_channel";
     private static final int NOTIF_ID = 3101;
@@ -135,6 +136,11 @@ public final class TabletGuardService extends Service {
                 String pkg = intent.getStringExtra("pkg");
                 String label = intent.getStringExtra("label");
                 handleAccessibilityEnforce(pkg, label);
+            } else if (ACTION_HOME_RESUMED.equals(act)) {
+                overlay.hideHomeShield();
+                if (!isEffectivelyLockedNow()) {
+                    evaluateState();
+                }
             }
         }
         return START_STICKY;
@@ -145,6 +151,7 @@ public final class TabletGuardService extends Service {
         running = false;
         mainHandler.removeCallbacks(tickTask);
         overlay.setStatusBarShieldEnabled(false);
+        overlay.hideHomeShield();
         overlay.hideLock();
         overlay.hideBanner();
         netExecutor.shutdownNow();
@@ -166,6 +173,9 @@ public final class TabletGuardService extends Service {
                         : (store.isCurrentlyBedtime() ? "🌙 Đang trong giờ đi ngủ" : "⏳ Đã hết thời gian sử dụng hôm nay");
                 overlay.showLock(msg, pkg, label);
             } else if (UsageTracker.getOtherLauncherPackages(this).contains(pkg)) {
+                if (!UsageTracker.isDefaultHomeLauncher(this)) {
+                    overlay.showHomeShield();
+                }
                 bringKidsHomeToFront();
             } else if (UsageTracker.isProtectedSystemOrEscapePackage(pkg)) {
                 overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", pkg, label != null ? label : "Cài đặt hệ thống");
@@ -191,6 +201,7 @@ public final class TabletGuardService extends Service {
         store.setManualLocked(false, "");
         store.setCountdownEndMs(0L);
         overlay.setStatusBarShieldEnabled(false);
+        overlay.hideHomeShield();
         overlay.hideLock();
         syncDeviceOwnerAndLockTask(false, false);
         updateNotification();
@@ -409,6 +420,7 @@ public final class TabletGuardService extends Service {
 
         if (!kidsActive) {
             overlay.setStatusBarShieldEnabled(false);
+            overlay.hideHomeShield();
             overlay.hideLock();
             if (now - lastDoSyncMs >= 8000L) {
                 lastDoSyncMs = now;
@@ -425,6 +437,7 @@ public final class TabletGuardService extends Service {
                 && now < store.getSettingsBypassUntilMs();
         if (installerAllowed) {
             overlay.setStatusBarShieldEnabled(false);
+            overlay.hideHomeShield();
             overlay.hideLock();
             return;
         }
@@ -436,7 +449,7 @@ public final class TabletGuardService extends Service {
             syncDeviceOwnerAndLockTask(true, isEffectivelyLockedNow());
         }
 
-        if (screenOn && !store.isManualLocked() && !overlay.isLockVisible() && !isPhoneCallPkg(fgPkg)) {
+        if (screenOn && !store.isManualLocked() && !overlay.isLockVisible() && !overlay.isHomeShieldVisible() && !isPhoneCallPkg(fgPkg)) {
             secondAccMs += delta;
             if (secondAccMs >= 1000L) {
                 int decSec = (int) (secondAccMs / 1000L);
@@ -464,7 +477,7 @@ public final class TabletGuardService extends Service {
         Set<String> safePkgs = UsageTracker.getAlwaysAllowedSystemPackages(this);
 
         // Eye-care 20-20-20 reminder while using allowed apps
-        if (screenOn && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !overlay.isLockVisible() && store.isEyeCareEnabled()) {
+        if (screenOn && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !overlay.isLockVisible() && !overlay.isHomeShieldVisible() && store.isEyeCareEnabled()) {
             continuousActiveMs += delta;
             long eyeMs = store.getEyeCareIntervalMin() * 60000L;
             if (continuousActiveMs >= eyeMs && now - lastEyeCareBannerMs >= eyeMs) {
@@ -477,7 +490,7 @@ public final class TabletGuardService extends Service {
                         12000L
                 );
             }
-        } else if (fgPkg.equals(getPackageName()) || overlay.isLockVisible() || !screenOn) {
+        } else if (fgPkg.equals(getPackageName()) || overlay.isLockVisible() || overlay.isHomeShieldVisible() || !screenOn) {
             continuousActiveMs = 0L;
         }
 
@@ -494,7 +507,12 @@ public final class TabletGuardService extends Service {
         // Prevent switching to stock Home launcher or Samsung DeX without parent PIN
         if (!fgPkg.isEmpty() && UsageTracker.getOtherLauncherPackages(this).contains(fgPkg)) {
             overlay.hideLock();
-            recordEscapeDebounced(fgPkg, "Màn hình chính khác (" + fgPkg + ")", now);
+            if (!overlay.isHomeShieldVisible()) {
+                recordEscapeDebounced(fgPkg, "Màn hình chính khác (" + fgPkg + ")", now);
+            }
+            if (!UsageTracker.isDefaultHomeLauncher(this)) {
+                overlay.showHomeShield();
+            }
             performSafeHomeAction();
             bringKidsHomeToFront();
             return;
@@ -549,6 +567,7 @@ public final class TabletGuardService extends Service {
         }
 
         overlay.hideLock();
+        overlay.hideHomeShield();
     }
 
     private void triggerSyncAsync() {

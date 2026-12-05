@@ -62,10 +62,10 @@ const latestPhoneRelease = buildReleaseMetadata({
 const latestTabletRelease = buildReleaseMetadata({
   gradlePath: tabletGradlePath,
   apkPath: tabletApkPath,
-  fallbackCode: 7,
-  fallbackName: "3.7",
+  fallbackCode: 8,
+  fallbackName: "3.8",
   urlPath: "tablet.apk",
-  releaseNotes: "Gia cố Kiosk Fire OS 7 (chặn FireLauncher không vòng lặp Home, chặn Search/Help/Offers/Downloads, thu gọn Shade bằng CLOSE_SYSTEM_DIALOGS) & OTA ổn định ngay cả khi đang khóa"
+  releaseNotes: "Thêm lá chắn che tức thì FireLauncher trong 5 giây stopAppSwitches khi bấm nút Home, tự quay về Màn hình Trẻ em sau OTA & tối ưu Kiosk Fire OS 7"
 });
 
 fs.writeFileSync(

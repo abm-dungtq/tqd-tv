@@ -24,6 +24,17 @@ public final class BootReceiver extends BroadcastReceiver {
                     context.startService(svc);
                 }
             } catch (Throwable ignored) {}
+            if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+                try {
+                    DeviceStore store = new DeviceStore(context);
+                    if (store.isPaired() && !store.isParentMode()) {
+                        Intent home = new Intent(context, MainActivity.class);
+                        home.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);
+                        home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        context.startActivity(home);
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
     }
 }

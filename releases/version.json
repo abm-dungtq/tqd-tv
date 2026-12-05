@@ -6,15 +6,15 @@
     "sha256": "9589413077e3e9f2508cc06d766a1ad8244afde3ba09f1387a88a314c63ac7a8",
     "apkUrl": "https://tv.tqd.me/phone.apk?v=7",
     "releaseNotes": "Khiên Chống Thoát Kiosk đa lớp (Device Owner Lock Task, Accessibility <50ms, Device Admin chống gỡ), báo cáo cảnh báo vượt rào & OTA tự động",
-    "builtAt": 1796486400233
+    "builtAt": 1796486889966
   },
   "tablet": {
-    "versionCode": 7,
-    "versionName": "3.7",
-    "sizeBytes": 68873,
-    "sha256": "58a23200ec34303f33d7d32db47ea6e136d60dc24e370a2d03c1f44ad56e77ee",
-    "apkUrl": "https://tv.tqd.me/tablet.apk?v=7",
-    "releaseNotes": "Gia cố Kiosk Fire OS 7 (chặn FireLauncher không vòng lặp Home, chặn Search/Help/Offers/Downloads, thu gọn Shade bằng CLOSE_SYSTEM_DIALOGS) & OTA ổn định ngay cả khi đang khóa",
-    "builtAt": 1796486400234
+    "versionCode": 8,
+    "versionName": "3.8",
+    "sizeBytes": 69600,
+    "sha256": "b9ef8d94d0f617515b55c9529c1d34f852e5950541a9c16f447022bc16193cdf",
+    "apkUrl": "https://tv.tqd.me/tablet.apk?v=8",
+    "releaseNotes": "Thêm lá chắn che tức thì FireLauncher trong 5 giây stopAppSwitches khi bấm nút Home, tự quay về Màn hình Trẻ em sau OTA & tối ưu Kiosk Fire OS 7",
+    "builtAt": 1796486889967
   }
 }

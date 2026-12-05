@@ -39,6 +39,7 @@ public final class LockOverlayManager {
     private final Listener listener;
 
     private View statusBarShieldView;
+    private View homeShieldView;
     private View lockView;
     private TextView lockBadgeView;
     private FrameLayout lockAvatarView;
@@ -89,6 +90,89 @@ public final class LockOverlayManager {
         return lockView != null;
     }
 
+    public boolean isHomeShieldVisible() {
+        return homeShieldView != null;
+    }
+
+    private void removeHomeShieldImmediate() {
+        if (homeShieldView != null && wm != null) {
+            try { wm.removeView(homeShieldView); } catch (Throwable ignored) {}
+            homeShieldView = null;
+        }
+    }
+
+    /**
+     * Fullscreen shield displayed only during OEM launcher transitions (e.g., Fire OS 5s stopAppSwitches
+     * cooldown after pressing HOME) so FireLauncher cannot be interacted with while returning to Kids Home.
+     */
+    public void showHomeShield() {
+        mainHandler.post(() -> {
+            if (!UsageTracker.canDrawOverlays(ctx) || wm == null) return;
+            if (homeShieldView != null || lockView != null) return;
+
+            LinearLayout root = new LinearLayout(ctx);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setGravity(Gravity.CENTER);
+            root.setBackgroundColor(Color.parseColor("#FF070B14"));
+            root.setPadding(dp(28), dp(36), dp(28), dp(36));
+            applyImmersiveFlags(root);
+
+            TextView badge = new TextView(ctx);
+            badge.setText("🛡️ TQD KidGuard Tablet");
+            badge.setTextColor(Color.parseColor("#7DD3FC"));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setGravity(Gravity.CENTER);
+            root.addView(badge);
+
+            TextView title = new TextView(ctx);
+            title.setText("🏠 Đang quay về Màn hình Trẻ em...");
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setGravity(Gravity.CENTER);
+            title.setPadding(0, dp(16), 0, dp(8));
+            root.addView(title);
+
+            TextView sub = new TextView(ctx);
+            sub.setText("Đang bảo vệ màn hình chính, vui lòng đợi vài giây.");
+            sub.setTextColor(Color.parseColor("#94A3B8"));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            sub.setGravity(Gravity.CENTER);
+            sub.setPadding(0, 0, 0, dp(22));
+            root.addView(sub);
+
+            Button backBtn = makeActionButton("🏠 Quay lại ngay", "#2563EB", v -> {
+                Intent i = new Intent(ctx, MainActivity.class);
+                i.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                try { ctx.startActivity(i); } catch (Throwable ignored) {}
+            });
+            backBtn.setPadding(dp(24), dp(13), dp(24), dp(13));
+            root.addView(backBtn);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                    PixelFormat.OPAQUE
+            );
+            lp.gravity = Gravity.CENTER;
+            try {
+                wm.addView(root, lp);
+                homeShieldView = root;
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void hideHomeShield() {
+        mainHandler.post(this::removeHomeShieldImmediate);
+    }
+
     /**
      * Shows or hides a thin touch-blocking strip strictly over the top statusBarHeight px
      * to block Quick Settings / Notification shade pull-downs during Kids Mode without obstructing UI controls below.
@@ -127,6 +211,7 @@ public final class LockOverlayManager {
     public void showLock(String reason, String blockedPkg, String blockedLabel) {
         mainHandler.post(() -> {
             if (!UsageTracker.canDrawOverlays(ctx) || wm == null) return;
+            removeHomeShieldImmediate();
             activeBlockedPkg = blockedPkg != null ? blockedPkg : "";
             activeBlockedLabel = blockedLabel != null ? blockedLabel : "";
 

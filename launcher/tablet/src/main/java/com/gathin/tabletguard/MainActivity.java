@@ -168,11 +168,14 @@ public final class MainActivity extends Activity {
         boolean fromHomeKey = intent != null && intent.hasCategory(Intent.CATEGORY_HOME);
 
         if (forceKids || (fromAppIcon && store.isParentMode())) {
+            boolean wasParent = store.isParentMode();
             store.setParentMode(false);
             Intent ki = new Intent(this, TabletGuardService.class);
             ki.setAction(TabletGuardService.ACTION_ENTER_KIDS_MODE);
             startGuardServiceWithIntent(ki);
-            Toast.makeText(this, "🛡️ Đã bật Màn hình Trẻ em", Toast.LENGTH_SHORT).show();
+            if (wasParent) {
+                Toast.makeText(this, "🛡️ Đã bật Màn hình Trẻ em", Toast.LENGTH_SHORT).show();
+            }
             return false;
         }
 
@@ -214,6 +217,12 @@ public final class MainActivity extends Activity {
             registerReceiver(uiReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(uiReceiver, f);
+        }
+
+        if (!store.isParentMode()) {
+            Intent resumeIntent = new Intent(this, TabletGuardService.class);
+            resumeIntent.setAction(TabletGuardService.ACTION_HOME_RESUMED);
+            startGuardServiceWithIntent(resumeIntent);
         }
 
         Intent syncIntent = new Intent(this, TabletGuardService.class);
