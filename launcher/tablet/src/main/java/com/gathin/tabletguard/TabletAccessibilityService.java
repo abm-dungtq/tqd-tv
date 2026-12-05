@@ -5,12 +5,13 @@ import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
 
 import java.lang.ref.WeakReference;
 import java.util.Locale;
-import java.util.Set;
 
 /**
  * Strictly transparent AccessibilityService (canRetrieveWindowContent="false", TYPE_WINDOW_STATE_CHANGED ONLY).
@@ -20,6 +21,7 @@ import java.util.Set;
  */
 public final class TabletAccessibilityService extends AccessibilityService {
 
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static volatile WeakReference<TabletAccessibilityService> instanceRef = new WeakReference<>(null);
     private static volatile String lastObservedPkg = "";
     private static volatile String lastRecordedEscapeTarget = "";
@@ -80,6 +82,15 @@ public final class TabletAccessibilityService extends AccessibilityService {
         String clsLow = cls.toLowerCase(Locale.US);
         long now = System.currentTimeMillis();
 
+        // 0. Respect SHA-256 verified OTA installer bypass and PIN-verified settings setup bypass first
+        if (now < store.getUpdateBypassUntilMs() && UsageTracker.isInstallerPackage(pkg)) {
+            return;
+        }
+        if (now < store.getSettingsBypassUntilMs()
+                && (UsageTracker.isProtectedSystemOrEscapePackage(pkg) || "com.android.systemui".equals(pkg))) {
+            return;
+        }
+
         // 1. Collapse Notification / Quick Settings shade, Control Center, Recents, Taskbar, or Split-Screen divider
         if ("com.android.systemui".equals(pkg) || "com.huawei.controlcenter".equals(pkg)) {
             if ("com.huawei.controlcenter".equals(pkg) || (isInteractiveUnlocked() && isSystemUiEscapeWindow(clsLow))) {
@@ -95,41 +106,31 @@ public final class TabletAccessibilityService extends AccessibilityService {
             return;
         }
 
-        // 2. Respect PIN-verified settings setup bypass & SHA-256 verified OTA installer bypass
-        if (UsageTracker.isInstallerPackage(pkg) && now < store.getUpdateBypassUntilMs()) {
-            return;
-        }
-        if (UsageTracker.isSettingsOrAdminPackage(pkg) && now < store.getSettingsBypassUntilMs()) {
-            return;
-        }
-
-        // 3. Block other launchers (including Stock Launcher Recents & Samsung DeX)
+        // 2. Block other launchers (including Stock Launcher Recents, Split-Screen & Samsung DeX)
         if (UsageTracker.getOtherLauncherPackages(this).contains(pkg)
                 || clsLow.contains("recents")
-                || clsLow.contains("overview")) {
-            performGlobalAction(GLOBAL_ACTION_HOME);
-            bringKidsHomeToFront();
+                || clsLow.contains("overview")
+                || clsLow.contains("splitscreen")
+                || clsLow.contains("docked")) {
+            returnToKidsHome(false);
             recordAttemptDebounced(store, "Màn hình chính khác / Đa nhiệm (" + pkg + ")", now);
             notifyGuardEnforce(pkg, "Màn hình khác");
             return;
         }
 
-        // 4. Block OEM Settings, PackageInstaller, PermissionController, Play Store, Files, Optimizers
+        // 3. Block OEM Settings, PackageInstaller, PermissionController, Play Store, Files, Optimizers
         if (UsageTracker.isProtectedSystemOrEscapePackage(pkg)) {
-            performGlobalAction(GLOBAL_ACTION_BACK);
-            performGlobalAction(GLOBAL_ACTION_HOME);
-            bringKidsHomeToFront();
+            returnToKidsHome(true);
             recordAttemptDebounced(store, UsageTracker.getAppLabel(this, pkg) + " (" + pkg + ")", now);
             notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
             return;
         }
 
-        // 5. Enforce lock / bedtime / time-up / app blacklist / strict whitelist immediately
+        // 4. Enforce lock / bedtime / time-up / app blacklist / strict whitelist immediately
         boolean tempUnlocked = now < store.getTempUnlockUntilMs();
         if (store.isManualLocked()
                 || (!tempUnlocked && (store.isCurrentlyBedtime() || store.getRemainingSec() <= 0))) {
-            performGlobalAction(GLOBAL_ACTION_HOME);
-            bringKidsHomeToFront();
+            returnToKidsHome(false);
             notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
             return;
         }
@@ -143,8 +144,7 @@ public final class TabletAccessibilityService extends AccessibilityService {
                         ? !store.getAllowedPackages().contains(pkg)
                         : store.getBlockedPackages().contains(pkg);
                 if (blocked) {
-                    performGlobalAction(GLOBAL_ACTION_HOME);
-                    bringKidsHomeToFront();
+                    returnToKidsHome(false);
                     notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
                 }
             }
@@ -165,22 +165,30 @@ public final class TabletAccessibilityService extends AccessibilityService {
 
     private static boolean isSystemUiEscapeWindow(String clsLow) {
         if (clsLow.isEmpty()) return false;
-        if (clsLow.contains("volume") || clsLow.contains("toast") || clsLow.contains("keyguard") || clsLow.contains("bouncer")) {
+        if (clsLow.contains("volume") || clsLow.contains("toast") || clsLow.contains("keyguard")
+                || clsLow.contains("bouncer") || clsLow.contains("screenshot")
+                || clsLow.contains("lockscreen") || clsLow.contains("pip")) {
             return false;
         }
         return clsLow.contains("shade")
                 || clsLow.contains("notificationshade")
                 || clsLow.contains("notificationpanel")
                 || clsLow.contains("qs")
+                || clsLow.contains("qspanel")
                 || clsLow.contains("quicksettings")
                 || clsLow.contains("statusbar")
                 || clsLow.contains("recents")
                 || clsLow.contains("overview")
                 || clsLow.contains("taskbar")
                 || clsLow.contains("split")
+                || clsLow.contains("splitscreen")
+                || clsLow.contains("docked")
                 || clsLow.contains("divider")
                 || clsLow.contains("globalactions")
-                || clsLow.equals("android.widget.framelayout");
+                || clsLow.contains("powermenu")
+                || clsLow.contains("devicecontrols")
+                || clsLow.contains("dashboard")
+                || "android.widget.framelayout".equals(clsLow);
     }
 
     private void collapseShadeOrRecents(String clsLow) {
@@ -190,16 +198,51 @@ public final class TabletAccessibilityService extends AccessibilityService {
                     && !clsLow.contains("overview")) {
                 performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
             } else {
+                try {
+                    @SuppressWarnings("deprecation")
+                    Intent close = new Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
+                    sendBroadcast(close);
+                } catch (Throwable ignored) {}
                 performGlobalAction(GLOBAL_ACTION_BACK);
-                performGlobalAction(GLOBAL_ACTION_HOME);
+                if (clsLow.contains("recents") || clsLow.contains("overview")
+                        || clsLow.contains("split") || clsLow.contains("docked")) {
+                    returnToKidsHome(false);
+                }
             }
         } catch (Throwable ignored) {}
     }
 
+    private void returnToKidsHome(boolean includeBack) {
+        if (includeBack) {
+            try { performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored) {}
+        }
+        boolean defaultHome = UsageTracker.isDefaultHomeLauncher(this);
+        if (defaultHome) {
+            try { performGlobalAction(GLOBAL_ACTION_HOME); } catch (Throwable ignored) {}
+        }
+        bringKidsHomeToFront();
+        if (!defaultHome) {
+            MAIN_HANDLER.postDelayed(() -> {
+                DeviceStore st = new DeviceStore(this);
+                if (!st.isPaired() || !st.isSubscriptionActive() || st.isParentMode()) return;
+                String cur = lastObservedPkg;
+                if (!cur.isEmpty() && !cur.equals(getPackageName())
+                        && (UsageTracker.getOtherLauncherPackages(this).contains(cur)
+                        || UsageTracker.isProtectedSystemOrEscapePackage(cur))) {
+                    dispatchKidsHomeActivity();
+                }
+            }, 160L);
+        }
+    }
+
     private void bringKidsHomeToFront() {
         long now = System.currentTimeMillis();
-        if (now - lastEnforceAtMs < 350L) return;
+        if (now - lastEnforceAtMs < 100L) return;
         lastEnforceAtMs = now;
+        dispatchKidsHomeActivity();
+    }
+
+    private void dispatchKidsHomeActivity() {
         try {
             Intent i = new Intent(this, MainActivity.class);
             i.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);

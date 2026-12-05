@@ -151,13 +151,25 @@ if [ "$REMOVE_DEVICE_OWNER" -eq 1 ]; then
 fi
 
 echo "📦 Đang cài đặt TQD KidGuard Tablet (${APK_PATH})..."
-"$ADB_BIN" -s "$TARGET_SERIAL" install -r "$APK_PATH"
+if ! INSTALL_OUT="$("$ADB_BIN" -s "$TARGET_SERIAL" install -r "$APK_PATH" 2>&1)"; then
+  echo "$INSTALL_OUT"
+  if echo "$INSTALL_OUT" | grep -q "INSTALL_FAILED_UPDATE_INCOMPATIBLE"; then
+    echo "⚠️ Bản cài cũ trên máy được ký bằng keystore khác."
+    echo "👉 Hãy gỡ bản cũ 1 lần rồi chạy lại: $ADB_BIN -s $TARGET_SERIAL uninstall $PKG && $0 $TARGET_SERIAL"
+  fi
+  exit 1
+fi
+echo "$INSTALL_OUT"
 
 echo "🔑 Đang cấp quyền giám sát, hiển thị nổi & tự động cập nhật OTA..."
 "$ADB_BIN" -s "$TARGET_SERIAL" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 "$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" GET_USAGE_STATS allow || true
 "$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow || true
 "$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow || true
+"$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
+"$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
+"$ADB_BIN" -s "$TARGET_SERIAL" shell appops set "$PKG" START_FOREGROUND allow >/dev/null 2>&1 || true
+"$ADB_BIN" -s "$TARGET_SERIAL" shell am set-standby-bucket "$PKG" active >/dev/null 2>&1 || true
 
 echo "🏠 Đặt TQD KidGuard làm Màn hình chính mặc định (Default Home)..."
 "$ADB_BIN" -s "$TARGET_SERIAL" shell cmd package set-home-activity "$MAIN_ACT" || true

@@ -160,13 +160,16 @@ public final class TabletGuardService extends Service {
         if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) return;
         evaluateState();
         if (pkg != null && !pkg.isEmpty()) {
-            long now = System.currentTimeMillis();
-            if (UsageTracker.isProtectedSystemOrEscapePackage(pkg)) {
-                overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", pkg, label != null ? label : "Cài đặt hệ thống");
-            } else if (store.isManualLocked() || (now >= store.getTempUnlockUntilMs() && (store.isCurrentlyBedtime() || store.getRemainingSec() <= 0))) {
-                String msg = store.getRemainingSec() <= 0 ? "⏳ Đã hết thời gian sử dụng hôm nay" : "🔒 Bố mẹ đang khóa máy tính bảng";
+            if (isEffectivelyLockedNow()) {
+                String msg = store.isManualLocked()
+                        ? (store.getLockReason().isEmpty() ? "🔒 Bố mẹ đang khóa máy tính bảng" : store.getLockReason())
+                        : (store.isCurrentlyBedtime() ? "🌙 Đang trong giờ đi ngủ" : "⏳ Đã hết thời gian sử dụng hôm nay");
                 overlay.showLock(msg, pkg, label);
-            } else if (!"com.android.systemui".equals(pkg) && !UsageTracker.getOtherLauncherPackages(this).contains(pkg)) {
+            } else if (UsageTracker.getOtherLauncherPackages(this).contains(pkg)) {
+                bringKidsHomeToFront();
+            } else if (UsageTracker.isProtectedSystemOrEscapePackage(pkg)) {
+                overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", pkg, label != null ? label : "Cài đặt hệ thống");
+            } else if (!"com.android.systemui".equals(pkg)) {
                 String msg = store.isStrictWhitelist() ? "🛡️ Ứng dụng chưa được bố mẹ mở" : "🚫 Ứng dụng đang tạm khóa";
                 overlay.showLock(msg, pkg, label);
             }
@@ -221,9 +224,15 @@ public final class TabletGuardService extends Service {
         return store.isManualLocked() || (!tempUnlocked && (store.isCurrentlyBedtime() || store.getRemainingSec() <= 0));
     }
 
+    private void performSafeHomeAction() {
+        if (UsageTracker.isDefaultHomeLauncher(this)) {
+            TabletAccessibilityService.performHomeActionStatic();
+        }
+    }
+
     private void bringKidsHomeToFront() {
         long now = System.currentTimeMillis();
-        if (now - lastBringHomeMs < 450L) return;
+        if (now - lastBringHomeMs < 150L) return;
         lastBringHomeMs = now;
         try {
             Intent i = new Intent(this, MainActivity.class);
@@ -408,7 +417,19 @@ public final class TabletGuardService extends Service {
             return;
         }
 
-        overlay.setStatusBarShieldEnabled(screenOn);
+        boolean installerAllowed = !fgPkg.isEmpty()
+                && UsageTracker.isInstallerPackage(fgPkg)
+                && now < store.getUpdateBypassUntilMs();
+        boolean settingsAllowed = !fgPkg.isEmpty()
+                && UsageTracker.isSettingsOrAdminPackage(fgPkg)
+                && now < store.getSettingsBypassUntilMs();
+        if (installerAllowed) {
+            overlay.setStatusBarShieldEnabled(false);
+            overlay.hideLock();
+            return;
+        }
+
+        overlay.setStatusBarShieldEnabled(screenOn && !settingsAllowed);
 
         if (now - lastDoSyncMs >= 4000L) {
             lastDoSyncMs = now;
@@ -462,7 +483,7 @@ public final class TabletGuardService extends Service {
 
         if (store.isManualLocked()) {
             if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !isPhoneCallPkg(fgPkg) && !"com.android.systemui".equals(fgPkg)) {
-                TabletAccessibilityService.performHomeActionStatic();
+                performSafeHomeAction();
                 bringKidsHomeToFront();
             }
             String msg = store.getLockReason().isEmpty() ? "Bố mẹ đang khóa máy tính bảng tạm thời" : store.getLockReason();
@@ -474,19 +495,17 @@ public final class TabletGuardService extends Service {
         if (!fgPkg.isEmpty() && UsageTracker.getOtherLauncherPackages(this).contains(fgPkg)) {
             overlay.hideLock();
             recordEscapeDebounced(fgPkg, "Màn hình chính khác (" + fgPkg + ")", now);
-            TabletAccessibilityService.performHomeActionStatic();
+            performSafeHomeAction();
             bringKidsHomeToFront();
             return;
         }
 
         // Protect OEM Settings, PackageInstaller, PermissionController, Play Store, Files, Optimizers
         if (!fgPkg.isEmpty() && UsageTracker.canDrawOverlays(this) && UsageTracker.hasUsageAccess(this)) {
-            boolean installerAllowed = UsageTracker.isInstallerPackage(fgPkg) && now < store.getUpdateBypassUntilMs();
-            boolean settingsAllowed = UsageTracker.isSettingsOrAdminPackage(fgPkg) && now < store.getSettingsBypassUntilMs();
-            if (!installerAllowed && !settingsAllowed && UsageTracker.isProtectedSystemOrEscapePackage(fgPkg)) {
+            if (!settingsAllowed && UsageTracker.isProtectedSystemOrEscapePackage(fgPkg)) {
                 String label = UsageTracker.getAppLabel(this, fgPkg);
                 recordEscapeDebounced(fgPkg, label + " (" + fgPkg + ")", now);
-                TabletAccessibilityService.performHomeActionStatic();
+                performSafeHomeAction();
                 bringKidsHomeToFront();
                 overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", fgPkg, label);
                 return;
@@ -495,7 +514,7 @@ public final class TabletGuardService extends Service {
 
         if (!tempUnlocked && store.isCurrentlyBedtime()) {
             if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !isPhoneCallPkg(fgPkg) && !"com.android.systemui".equals(fgPkg)) {
-                TabletAccessibilityService.performHomeActionStatic();
+                performSafeHomeAction();
                 bringKidsHomeToFront();
             }
             overlay.showLock("🌙 Đang trong giờ đi ngủ", "", "");
@@ -504,7 +523,7 @@ public final class TabletGuardService extends Service {
 
         if (!tempUnlocked && store.getRemainingSec() <= 0) {
             if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !isPhoneCallPkg(fgPkg) && !"com.android.systemui".equals(fgPkg)) {
-                TabletAccessibilityService.performHomeActionStatic();
+                performSafeHomeAction();
                 bringKidsHomeToFront();
             }
             overlay.showLock("⏳ Đã hết thời gian sử dụng hôm nay", "", "");
@@ -609,7 +628,8 @@ public final class TabletGuardService extends Service {
                     if ("up_to_date".equals(store.getUpdateStatus())) {
                         store.setUpdateStatus("available");
                     }
-                    AppUpdater.checkAndDownloadAsync(this, store, false, () -> {
+                    boolean silentAutoInstall = TabletDeviceAdminReceiver.isDeviceOwner(this);
+                    AppUpdater.checkAndDownloadAsync(this, store, silentAutoInstall, () -> {
                         notifyUiUpdated();
                         if ("ready".equals(store.getUpdateStatus()) && relCode > lastBannerReleaseCode) {
                             lastBannerReleaseCode = relCode;

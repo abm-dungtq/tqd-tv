@@ -84,6 +84,12 @@ public final class UsageTracker {
     private static final Set<String> SETTINGS_ADMIN_PACKAGES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "com.android.settings",
             "com.amazon.settings",
+            "com.amazon.device.settings",
+            "com.amazon.frameworksettings",
+            "com.amazon.h2settingsfortablet",
+            "com.amazon.settings.systemupdates",
+            "com.amazon.legalsettings",
+            "com.amazon.storagemanager",
             "com.xiaomi.misettings",
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
@@ -96,16 +102,21 @@ public final class UsageTracker {
     private static final Set<String> PROTECTED_ESCAPE_PACKAGES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             // Google / Stock Android
             "com.android.settings",
+            "com.android.settings.intelligence",
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
+            "com.android.certinstaller",
             "com.android.vending",
             "com.android.documentsui",
             "com.google.android.documentsui",
+            "com.google.android.apps.nbu.files",
+            "com.android.providers.downloads.ui",
             "com.android.google.wellbeing",
             "com.google.android.apps.wellbeing",
             "com.google.android.googlequicksearchbox",
+            "com.android.quicksearchbox",
             "com.android.shell",
             "com.android.managedprovisioning",
             "com.android.provision",
@@ -193,12 +204,29 @@ public final class UsageTracker {
             // Amazon Fire HD
             "com.amazon.firelauncher",
             "com.amazon.settings",
+            "com.amazon.device.settings",
+            "com.amazon.frameworksettings",
+            "com.amazon.h2settingsfortablet",
+            "com.amazon.settings.systemupdates",
+            "com.amazon.legalsettings",
+            "com.amazon.storagemanager",
             "com.amazon.venezia",
+            "com.amazon.android.marketplace",
             "com.amazon.parentalcontrols",
             "com.amazon.tahoe",
+            "com.amazon.recess",
             "com.amazon.dee.app",
             "com.amazon.alexa.multimodal.gemini",
             "com.amazon.kindle.otter.oobe",
+            "com.amazon.kindle.unifiedSearch",
+            "com.amazon.kindle.kso",
+            "com.amazon.redstone",
+            "com.amazon.zico",
+            "com.amazon.csapp",
+            "com.amazon.tv.launcher",
+            "com.amazon.firespotlight",
+            "com.amazon.cloud9.kids",
+            "com.amazon.comms.kids",
 
             // Lenovo Tab (ZUI)
             "com.lenovo.launcher",
@@ -286,6 +314,7 @@ public final class UsageTracker {
             }
         } catch (Throwable ignored) {}
         out.add("com.sec.android.app.desktoplauncher");
+        out.add("com.amazon.firelauncher");
         return out;
     }
 

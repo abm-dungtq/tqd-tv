@@ -580,12 +580,13 @@ public final class MainActivity extends Activity {
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
         boolean isDefaultHome = UsageTracker.isDefaultHomeLauncher(this);
         boolean hasInstallPerm = AppUpdater.canRequestPackageInstalls(this);
+        boolean homeSatisfied = isDefaultHome || ("Amazon".equalsIgnoreCase(Build.MANUFACTURER) && hasA11y);
 
-        boolean allConfigured = hasUsage && hasOverlay && isDefaultHome && hasInstallPerm && isAdmin && hasA11y;
+        boolean allConfigured = hasUsage && hasOverlay && homeSatisfied && hasInstallPerm && isAdmin && hasA11y;
         permsCard.setVisibility(allConfigured ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
-        btnDefaultHomePerm.setVisibility(isDefaultHome ? View.GONE : View.VISIBLE);
+        btnDefaultHomePerm.setVisibility(homeSatisfied ? View.GONE : View.VISIBLE);
         btnInstallPerm.setVisibility(hasInstallPerm ? View.GONE : View.VISIBLE);
         btnAdminPerm.setVisibility(isAdmin ? View.GONE : View.VISIBLE);
         btnA11yPerm.setVisibility(hasA11y ? View.GONE : View.VISIBLE);
