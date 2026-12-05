@@ -13,6 +13,7 @@ let rewardsList = [];
 let lastPendingCount = 0;
 let lastSeenReqSig = "";
 let floatingHideTimer = null;
+let latestPhoneRelease = null;
 
 const CAT_META = {
   game: { icon: "🎮", label: "Game" },
@@ -536,6 +537,65 @@ function renderActiveDeviceState() {
     tb.classList.add("hidden");
   }
 
+  // App OTA Version & Update Banner
+  const verPill = document.getElementById("appVersionPill");
+  const updBanner = document.getElementById("appUpdateBanner");
+  const updText = document.getElementById("appUpdateText");
+  const updBtn = document.getElementById("appUpdateBtn");
+  const dlTag = document.getElementById("dlPhoneVerTag");
+  if (dlTag && latestPhoneRelease && latestPhoneRelease.versionName) {
+    dlTag.textContent = "v" + latestPhoneRelease.versionName;
+  }
+  if (verPill && updBanner && updText && updBtn) {
+    const devVerCode = Number(rt.appVersionCode || 0);
+    const devVerName = rt.appVersionName || (devVerCode ? ("#" + devVerCode) : "");
+    const relCode = latestPhoneRelease ? Number(latestPhoneRelease.versionCode || 0) : 0;
+    const relName = latestPhoneRelease ? (latestPhoneRelease.versionName || "") : "";
+    const updSt = rt.updateStatus || "";
+
+    if (isTv) {
+      verPill.className = "pill";
+      verPill.textContent = "📺 TV";
+      updBanner.classList.add("hidden");
+    } else if (!relCode) {
+      verPill.className = "pill";
+      verPill.textContent = devVerName ? ("✅ v" + devVerName) : "📦 APK";
+      updBanner.classList.add("hidden");
+    } else if (devVerCode >= relCode) {
+      verPill.className = "pill ok";
+      verPill.textContent = "✅ v" + (devVerName || relName);
+      updBanner.classList.add("hidden");
+    } else if (devVerCode > 0) {
+      verPill.className = "pill warn";
+      verPill.textContent = "⬆️ v" + devVerName + " → v" + relName;
+      updBanner.classList.remove("hidden");
+      updBtn.className = "btn primary sm";
+      updBtn.textContent = updSt === "downloading" ? "⏳ Đang tải..." : "⬆️ Cập nhật máy con ngay";
+      updBtn.disabled = updSt === "downloading";
+      updBtn.onclick = () => triggerRemoteAppUpdate();
+      if (updSt === "downloading") {
+        updText.textContent = "⬇️ Máy con đang tải v" + relName + " và xác thực SHA-256...";
+      } else if (updSt === "ready") {
+        updText.textContent = "📦 Máy con đã tải sẵn v" + relName + " — bấm để mở cài đặt ngay!";
+      } else if (updSt === "queued" || updSt === "installing") {
+        updText.textContent = "⚙️ Đã gửi lệnh cập nhật v" + relName + " xuống máy con...";
+      } else if (updSt === "need_permission") {
+        updText.textContent = "🔐 Máy con chưa bật quyền cài đặt bản cập nhật — mở app trên máy con bấm mục 4!";
+      } else {
+        updText.textContent = "🚀 Có bản mới v" + relName + " (máy đang chạy v" + devVerName + ")";
+      }
+    } else {
+      verPill.className = "pill warn";
+      verPill.textContent = "📦 Bản cũ (< v" + relName + ")";
+      updBanner.classList.remove("hidden");
+      updText.textContent = "Bản trên máy con chưa hỗ trợ tự cập nhật. Cài đè 1 lần cuối v" + relName + " để bật Auto-Update vĩnh viễn:";
+      updBtn.className = "btn ghost sm";
+      updBtn.disabled = false;
+      updBtn.textContent = "📋 Copy link v" + relName;
+      updBtn.onclick = () => copyText("https://tv.tqd.me/phone.apk");
+    }
+  }
+
   // Live Activity Monitor & Recent App Timeline
   const liveBadge = document.getElementById("liveActivityBadge");
   const liveEmoji = document.getElementById("liveAppEmoji");
@@ -719,6 +779,24 @@ async function smartUnlockPrompt() {
     return;
   }
   await quickCommand("unlock", 0);
+}
+
+async function triggerRemoteAppUpdate() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(18);
+  const { data } = await apiFetch("/api/devices/command", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, commandType: "update_app", payload: {} }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể gửi lệnh cập nhật"));
+    return;
+  }
+  if (data.latestRelease) latestPhoneRelease = data.latestRelease;
+  dev.runtime = { ...(dev.runtime || {}), updateStatus: "queued" };
+  renderActiveDeviceState();
+  showToast("⬆️ Đã gửi lệnh tự động cập nhật xuống máy con!");
 }
 
 async function quickBlockCurrentApp() {
@@ -2222,6 +2300,14 @@ async function enterApp() {
   if ("Notification" in window && Notification.permission === "default") {
     try { Notification.requestPermission().catch(() => {}); } catch (_) {}
   }
+  if (!latestPhoneRelease) {
+    apiFetch("/api/app/latest").then(({ data }) => {
+      if (data && data.ok && data.release) {
+        latestPhoneRelease = data.release;
+        renderActiveDeviceState();
+      }
+    });
+  }
   renderHeaderUser();
   renderSubscriptionUi();
   renderDeviceStrip();
@@ -2251,6 +2337,7 @@ async function pollLoop() {
     currentUser = data.user;
     currentSub = data.subscription;
     userDevices = data.devices || [];
+    if (data.latestRelease) latestPhoneRelease = data.latestRelease;
     renderHeaderUser();
     renderSubscriptionUi();
     renderDeviceStrip();
@@ -2274,6 +2361,7 @@ async function init() {
   currentUser = data.user;
   currentSub = data.subscription;
   userDevices = data.devices || [];
+  if (data.latestRelease) latestPhoneRelease = data.latestRelease;
   enterApp();
 }
 

@@ -3,6 +3,16 @@
 const DAY_MS = 86400 * 1000;
 const TRIAL_DAYS = 7;
 const REQUEST_TTL_MS = 15 * 60 * 1000;
+const PHONE_RELEASE_INFO = typeof LATEST_PHONE_RELEASE !== "undefined"
+  ? LATEST_PHONE_RELEASE
+  : {
+      versionCode: 6,
+      versionName: "3.5",
+      sizeBytes: 0,
+      sha256: "",
+      apkUrl: "https://tv.tqd.me/phone.apk?v=6",
+      releaseNotes: "Tự động cập nhật OTA trong app"
+    };
 
 const PLAN_META = {
   "30d": { days: 30, maxDevices: 5, label: "Gói 1 Tháng (30 ngày)" },
@@ -619,7 +629,16 @@ export default {
       });
     }
     if (path === "/phone.apk" || path === "/tqd-kids-phone.apk" || path === "/download/phone-kids.apk") {
-      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-kids-phone.apk", 302);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          "Location": "https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-kids-phone.apk",
+          "Cache-Control": "no-store"
+        }
+      });
+    }
+    if (path === "/api/app/latest") {
+      return jsonResp({ ok: true, release: PHONE_RELEASE_INFO });
     }
     if (path === "/tablet.apk" || path === "/apk" || path === "/tqd-tablet-guard.apk" || path === "/download/guard.apk") {
       return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tablet-guard.apk", 302);
@@ -777,7 +796,8 @@ export default {
             ok: true,
             user: sanitizeUser(sess.row),
             subscription: computeSubscription(sess.row, now),
-            devices
+            devices,
+            latestRelease: PHONE_RELEASE_INFO
           });
         }
 
@@ -1260,6 +1280,10 @@ export default {
             currentAppCategory: String(body.currentAppCategory ?? prevRuntime.currentAppCategory ?? "").slice(0, 30),
             currentAppSessionSec: typeof body.currentAppSessionSec === "number" ? Math.max(0, Math.round(body.currentAppSessionSec)) : Number(prevRuntime.currentAppSessionSec || 0),
             recentActivity: Array.isArray(body.recentActivity) ? sanitizeRecentActivity(body.recentActivity) : (prevRuntime.recentActivity || []),
+            appVersionCode: typeof body.appVersionCode === "number" ? Math.max(0, Math.round(body.appVersionCode)) : Number(prevRuntime.appVersionCode || 0),
+            appVersionName: String(body.appVersionName ?? prevRuntime.appVersionName ?? "").slice(0, 24),
+            canInstallUpdates: typeof body.canInstallUpdates === "boolean" ? body.canInstallUpdates : !!prevRuntime.canInstallUpdates,
+            updateStatus: String(body.updateStatus ?? prevRuntime.updateStatus ?? "").slice(0, 80),
             bonusTodayMin: typeof body.bonusTodayMin === "number" ? body.bonusTodayMin : Number(prevRuntime.bonusTodayMin || 0),
             parentMode: typeof body.parentMode === "boolean" ? body.parentMode : !!prevRuntime.parentMode,
             installedApps: Array.isArray(body.installedApps) ? body.installedApps.slice(0, 80) : (prevRuntime.installedApps || []),
@@ -1334,6 +1358,7 @@ export default {
             policy: mergePolicy(row.policy_json),
             subscriptionActive,
             subscriptionStatus,
+            latestRelease: PHONE_RELEASE_INFO,
             commands: pendingCmds.map(c => ({
               id: c.id,
               commandType: c.commandType,
@@ -1580,7 +1605,7 @@ export default {
           const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
           if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
 
-          const allowed = ["lock", "unlock", "grant_time", "set_remaining_time", "message", "timer", "update_pin", "enter_kids_mode", "enter_parent_mode"];
+          const allowed = ["lock", "unlock", "grant_time", "set_remaining_time", "update_app", "message", "timer", "update_pin", "enter_kids_mode", "enter_parent_mode"];
           if (!allowed.includes(commandType)) {
             return jsonResp({ ok: false, error: "invalid_command_type" }, 400);
           }
@@ -1591,7 +1616,20 @@ export default {
           let updatedLock = Number(devRow.is_locked || 0);
           let updatedRemainingSec = curRem;
 
-          if (commandType === "set_remaining_time") {
+          if (commandType === "update_app") {
+            payloadToQueue = {
+              versionCode: PHONE_RELEASE_INFO.versionCode,
+              versionName: PHONE_RELEASE_INFO.versionName,
+              apkUrl: PHONE_RELEASE_INFO.apkUrl,
+              sha256: PHONE_RELEASE_INFO.sha256,
+              forcePrompt: true
+            };
+            rt.updateStatus = "queued";
+            await db.prepare("UPDATE devices SET runtime_json = ?1 WHERE device_id = ?2")
+              .bind(JSON.stringify(rt), deviceId).run();
+            const cmdId = await enqueueCommand(db, deviceId, commandType, payloadToQueue);
+            return jsonResp({ ok: true, commandId: cmdId, latestRelease: PHONE_RELEASE_INFO });
+          } else if (commandType === "set_remaining_time") {
             const mins = Math.max(0, Math.min(720, parseInt(String(rawPayload.minutes ?? "0"), 10) || 0));
             updatedRemainingSec = mins * 60;
             rt.remainingSec = updatedRemainingSec;

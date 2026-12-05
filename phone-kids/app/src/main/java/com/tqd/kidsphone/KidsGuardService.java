@@ -60,6 +60,7 @@ public final class KidsGuardService extends Service {
     private volatile long activeSessionStartMs = 0L;
     private volatile long lastAppSwitchSyncMs = 0L;
     private volatile long lastNotifUpdateMs = 0L;
+    private volatile int lastBannerReleaseCode = 0;
 
     private final Runnable tickTask = new Runnable() {
         @Override
@@ -265,9 +266,8 @@ public final class KidsGuardService extends Service {
         return -1;
     }
 
-    private static boolean isSettingsOrInstaller(String pkg) {
-        return "com.android.settings".equals(pkg)
-                || "com.google.android.packageinstaller".equals(pkg)
+    private static boolean isInstallerPkg(String pkg) {
+        return "com.google.android.packageinstaller".equals(pkg)
                 || "com.android.packageinstaller".equals(pkg);
     }
 
@@ -376,9 +376,14 @@ public final class KidsGuardService extends Service {
         }
 
         // Protect Android Settings & Package Installer with Parent PIN during Kids Mode
-        if (!fgPkg.isEmpty() && isSettingsOrInstaller(fgPkg) && UsageTracker.canDrawOverlays(this) && UsageTracker.hasUsageAccess(this)) {
-            overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", fgPkg, "Cài đặt hệ thống");
-            return;
+        // (Allow Package Installer temporarily during SHA-256 verified OTA update)
+        if (!fgPkg.isEmpty() && UsageTracker.canDrawOverlays(this) && UsageTracker.hasUsageAccess(this)) {
+            boolean blockedSettings = "com.android.settings".equals(fgPkg) && now >= store.getSettingsBypassUntilMs();
+            boolean blockedInstaller = isInstallerPkg(fgPkg) && now >= store.getUpdateBypassUntilMs();
+            if (blockedSettings || blockedInstaller) {
+                overlay.showLock("🔐 Nhập PIN Bố Mẹ để mở Cài đặt", fgPkg, "Cài đặt hệ thống");
+                return;
+            }
         }
 
         if (!tempUnlocked && store.isCurrentlyBedtime()) {
@@ -440,7 +445,11 @@ public final class KidsGuardService extends Service {
                     summary.totalMinutes,
                     summary.apps,
                     installed,
-                    recentSessions
+                    recentSessions,
+                    AppUpdater.getInstalledVersionCode(this),
+                    AppUpdater.getInstalledVersionName(this),
+                    AppUpdater.canRequestPackageInstalls(this),
+                    store.getUpdateStatus()
             );
             if (res == null || !res.optBoolean("ok", false)) return;
 
@@ -465,6 +474,42 @@ public final class KidsGuardService extends Service {
             store.setSubscriptionActive(res.optBoolean("subscriptionActive", true));
             store.setPolicyJson(res.optJSONObject("policy"));
             store.setRewardsSummary(res.optJSONArray("openRewards"));
+
+            JSONObject rel = res.optJSONObject("latestRelease");
+            if (rel != null) {
+                int relCode = rel.optInt("versionCode", 0);
+                String relName = rel.optString("versionName", "");
+                String relUrl = rel.optString("apkUrl", "");
+                String relSha = rel.optString("sha256", "");
+                String relNotes = rel.optString("releaseNotes", "");
+                store.setLatestVersionCode(relCode);
+                store.setLatestVersionName(relName);
+                store.setLatestApkUrl(relUrl);
+                store.setLatestApkSha256(relSha);
+                store.setLatestReleaseNotes(relNotes);
+
+                int instCode = AppUpdater.getInstalledVersionCode(this);
+                if (relCode > instCode) {
+                    if ("up_to_date".equals(store.getUpdateStatus())) {
+                        store.setUpdateStatus("available");
+                    }
+                    AppUpdater.checkAndDownloadAsync(this, store, false, () -> {
+                        notifyUiUpdated();
+                        if ("ready".equals(store.getUpdateStatus()) && relCode > lastBannerReleaseCode) {
+                            lastBannerReleaseCode = relCode;
+                            overlay.showBanner(
+                                    "🚀 Có bản cập nhật v" + relName,
+                                    "Đã tải sẵn! Bấm nút Cập nhật trên màn hình chính hoặc đợi bố mẹ kích hoạt.",
+                                    "#1D4ED8",
+                                    6000L
+                            );
+                        }
+                    });
+                } else {
+                    store.setUpdateStatus("up_to_date");
+                    AppUpdater.clearAllCachedApks(this);
+                }
+            }
 
             JSONObject latestReq = res.optJSONObject("latestRequest");
             if (latestReq != null) {
@@ -623,6 +668,41 @@ public final class KidsGuardService extends Service {
             case "update_pin": {
                 String newPin = p.optString("newPin", "");
                 if (!newPin.isEmpty()) store.setPinCode(newPin);
+                break;
+            }
+
+            case "update_app": {
+                int verCode = p.optInt("versionCode", store.getLatestVersionCode());
+                String verName = p.optString("versionName", store.getLatestVersionName());
+                String apkUrl = p.optString("apkUrl", store.getLatestApkUrl());
+                String sha = p.optString("sha256", store.getLatestApkSha256());
+                if (verCode > 0) store.setLatestVersionCode(verCode);
+                if (!verName.isEmpty()) store.setLatestVersionName(verName);
+                if (!apkUrl.isEmpty()) store.setLatestApkUrl(apkUrl);
+                if (!sha.isEmpty()) store.setLatestApkSha256(sha);
+
+                if (verCode <= AppUpdater.getInstalledVersionCode(this)) {
+                    store.setUpdateStatus("up_to_date");
+                    notifyUiUpdated();
+                    break;
+                }
+                overlay.showBanner(
+                        "⬇️ Đang cập nhật TQD KidGuard v" + verName,
+                        "Đang tải và xác thực gói cài đặt...",
+                        "#1D4ED8",
+                        5000L
+                );
+                AppUpdater.checkAndDownloadAsync(this, store, true, () -> {
+                    notifyUiUpdated();
+                    if ("need_permission".equals(store.getUpdateStatus())) {
+                        overlay.showBanner(
+                                "⚙️ Cần cấp quyền cài đặt ứng dụng",
+                                "Mở TQD KidGuard → bấm 'Cấp quyền Tự động cập nhật' để hoàn tất nâng cấp v" + verName,
+                                "#B45309",
+                                8000L
+                        );
+                    }
+                });
                 break;
             }
 

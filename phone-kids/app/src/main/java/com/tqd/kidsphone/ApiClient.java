@@ -59,7 +59,11 @@ public final class ApiClient {
             int usedTodayMin,
             List<UsageTracker.AppItem> usageApps,
             List<UsageTracker.AppItem> installedApps,
-            List<UsageTracker.SessionItem> recentActivity
+            List<UsageTracker.SessionItem> recentActivity,
+            int appVersionCode,
+            String appVersionName,
+            boolean canInstallUpdates,
+            String updateStatus
     ) {
         try {
             if (store.getDeviceToken().isEmpty()) {
@@ -80,6 +84,10 @@ public final class ApiClient {
             body.put("usedTodayMin", usedTodayMin);
             body.put("bonusTodayMin", store.getBonusTodayMin());
             body.put("parentMode", store.isParentMode());
+            body.put("appVersionCode", appVersionCode);
+            body.put("appVersionName", appVersionName != null ? appVersionName : "");
+            body.put("canInstallUpdates", canInstallUpdates);
+            body.put("updateStatus", updateStatus != null ? updateStatus : "up_to_date");
             body.put("dayKey", DeviceStore.todayKey());
 
             JSONArray appsArr = new JSONArray();

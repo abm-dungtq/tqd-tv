@@ -211,6 +211,7 @@
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
                 <span id="batteryPill" class="pill">🔋 --%</span>
                 <span id="screenOnPill" class="pill">📱 --</span>
+                <span id="appVersionPill" class="pill">📦 --</span>
               </div>
               <div id="screenTimeText" style="font-size:12px;font-weight:700;color:#cbd5e1">Còn lại -- • Đã dùng --</div>
               <div class="progress-track" style="margin-top:4px;height:6px">
@@ -239,6 +240,13 @@
           </div>
 
           <div id="timerStatusBanner" class="card warn-card hidden" style="margin-bottom:10px;padding:9px 11px;font-size:12.5px;font-weight:700;text-align:center"></div>
+
+          <div id="appUpdateBanner" class="card hidden" style="margin-bottom:10px;padding:9px 11px;border-color:rgba(56,189,248,0.5);background:rgba(14,116,144,0.22)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <div id="appUpdateText" style="font-size:12.5px;font-weight:700;color:#bae6fd;flex:1;min-width:160px">🚀 Có bản cập nhật mới</div>
+              <button id="appUpdateBtn" type="button" class="btn primary sm" onclick="triggerRemoteAppUpdate()">⬆️ Cập nhật máy con ngay</button>
+            </div>
+          </div>
 
           <div class="grid-2" style="margin-bottom:8px">
             <button type="button" class="btn danger-solid sm" onclick="quickCommand('lock', 0)">🔒 Khóa ngay</button>
@@ -673,7 +681,7 @@
           <span>📥 Tải &amp; Cài Lên Máy Khác (Không Cần Cáp)</span>
           <button type="button" class="btn sm ghost" onclick="copyText('https://tv.tqd.me/phone.apk')">📋 Copy link APK</button>
         </div>
-        <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại trẻ em)</span></span><span>⬇️</span></a>
+        <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại trẻ em <b id="dlPhoneVerTag">v3.5</b> — hỗ trợ tự động cập nhật)</span></span><span>⬇️</span></a>
         <a class="dl-link" href="/tablet.apk"><span>📱 TQD Tablet Guard.apk <span class="muted">(Máy tính bảng)</span></span><span>⬇️</span></a>
         <a class="dl-link" href="/tv.apk"><span>📺 TQD TV Launcher.apk <span class="muted">(Android TV)</span></span><span>⬇️</span></a>
         <div class="muted" style="margin-top:10px;line-height:1.5;background:rgba(7,11,20,0.55);padding:9px 11px;border-radius:11px;border:1px solid var(--border)">

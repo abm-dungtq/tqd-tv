@@ -55,10 +55,14 @@ public final class MainActivity extends Activity {
     private TextView timeSummaryView;
     private ProgressBar timeProgress;
     private Button askTimeBtn;
+    private LinearLayout updateCard;
+    private TextView updateStatusView;
+    private Button btnUpdateNow;
     private LinearLayout permsCard;
     private Button btnUsagePerm;
     private Button btnOverlayPerm;
     private Button btnDefaultHomePerm;
+    private Button btnInstallPerm;
     private LinearLayout toolsCard;
     private LinearLayout toolsContainer;
     private LinearLayout rewardsCard;
@@ -277,7 +281,24 @@ public final class MainActivity extends Activity {
         statusCard.addView(quickRow, qrLp);
         root.addView(statusCard, scLp);
 
-        // Permissions & Default Home Setup Card (auto-hidden when all 3 are configured)
+        // In-App OTA Update Card (shown whenever server advertises newer versionCode)
+        updateCard = makeCard("#0C243D", "#38BDF8");
+        LinearLayout.LayoutParams ucLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ucLp.topMargin = dp(12);
+        updateStatusView = new TextView(this);
+        updateStatusView.setTextColor(Color.parseColor("#E0F2FE"));
+        updateStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        updateStatusView.setLineSpacing(0f, 1.25f);
+        updateCard.addView(updateStatusView);
+
+        btnUpdateNow = makeBtn("⬆️ Cập nhật ngay", "#0284C7", v -> onUpdateNowClicked());
+        LinearLayout.LayoutParams ubnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ubnLp.topMargin = dp(10);
+        updateCard.addView(btnUpdateNow, ubnLp);
+        updateCard.setVisibility(View.GONE);
+        root.addView(updateCard, ucLp);
+
+        // Permissions & Default Home Setup Card (auto-hidden when all 4 are configured)
         permsCard = makeCard("#2E1010", "#EF4444");
         LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pcLp.topMargin = dp(12);
@@ -316,6 +337,11 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hpLp.topMargin = dp(8);
         permsCard.addView(btnDefaultHomePerm, hpLp);
+
+        btnInstallPerm = makeBtn("4. Cấp quyền Tự động cập nhật", "#B91C1C", v -> requestInstallPermissionSafely());
+        LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ipLp.topMargin = dp(8);
+        permsCard.addView(btnInstallPerm, ipLp);
         root.addView(permsCard, pcLp);
 
         // Configurable Kids Tools Card
@@ -404,10 +430,50 @@ public final class MainActivity extends Activity {
         boolean hasUsage = UsageTracker.hasUsageAccess(this);
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
         boolean isDefaultHome = UsageTracker.isDefaultHomeLauncher(this);
-        permsCard.setVisibility((hasUsage && hasOverlay && isDefaultHome) ? View.GONE : View.VISIBLE);
+        boolean hasInstallPerm = AppUpdater.canRequestPackageInstalls(this);
+        permsCard.setVisibility((hasUsage && hasOverlay && isDefaultHome && hasInstallPerm) ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
         btnDefaultHomePerm.setVisibility(isDefaultHome ? View.GONE : View.VISIBLE);
+        btnInstallPerm.setVisibility(hasInstallPerm ? View.GONE : View.VISIBLE);
+
+        int latestCode = store.getLatestVersionCode();
+        int installedCode = AppUpdater.getInstalledVersionCode(this);
+        if (latestCode > installedCode) {
+            updateCard.setVisibility(View.VISIBLE);
+            String verLbl = !store.getLatestVersionName().isEmpty() ? ("v" + store.getLatestVersionName()) : ("#" + latestCode);
+            String st = store.getUpdateStatus();
+            String msgLine;
+            if (!hasInstallPerm) {
+                msgLine = "🔐 Cần cấp quyền 'Cài ứng dụng không rõ nguồn' để tự động cập nhật.";
+                btnUpdateNow.setText("🔐 Cấp quyền & Cập nhật " + verLbl);
+                btnUpdateNow.setEnabled(true);
+            } else if ("downloading".equals(st)) {
+                msgLine = "⬇️ Đang tải xuống và kiểm tra SHA-256...";
+                btnUpdateNow.setText("⏳ Đang tải...");
+                btnUpdateNow.setEnabled(false);
+            } else if ("installing".equals(st)) {
+                msgLine = "⚙️ Đang mở hộp thoại cài đặt hệ thống...";
+                btnUpdateNow.setText("⚙️ Đang cài đặt...");
+                btnUpdateNow.setEnabled(true);
+            } else if ("ready".equals(st)) {
+                msgLine = "📦 Đã tải sẵn bản mới " + verLbl + " — chạm nút bên dưới để cài đè ngay!";
+                btnUpdateNow.setText("⬆️ Cài đặt ngay " + verLbl);
+                btnUpdateNow.setEnabled(true);
+            } else if (st.startsWith("error:")) {
+                msgLine = "⚠️ " + st.substring(6);
+                btnUpdateNow.setText("🔄 Thử cập nhật lại " + verLbl);
+                btnUpdateNow.setEnabled(true);
+            } else {
+                String notes = store.getLatestReleaseNotes();
+                msgLine = notes.isEmpty() ? "Nhấn để tải và nâng cấp lên phiên bản mới." : notes;
+                btnUpdateNow.setText("⬆️ Cập nhật lên " + verLbl);
+                btnUpdateNow.setEnabled(true);
+            }
+            updateStatusView.setText("🚀 Có phiên bản mới TQD KidGuard " + verLbl + "\n" + msgLine);
+        } else {
+            updateCard.setVisibility(View.GONE);
+        }
 
         populateToolsSection();
 
@@ -700,7 +766,41 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void onUpdateNowClicked() {
+        if (!AppUpdater.canRequestPackageInstalls(this)) {
+            requestInstallPermissionSafely();
+            return;
+        }
+        Toast.makeText(this, "⬇️ Đang kiểm tra & tải bản cập nhật mới...", Toast.LENGTH_SHORT).show();
+        AppUpdater.checkAndDownloadAsync(this, store, true, () -> runOnUiThread(this::refreshUi));
+    }
+
+    private void requestInstallPermissionSafely() {
+        if (store.isPaired() && !store.isParentMode()) {
+            showParentPinPrompt("🔐 Nhập PIN để cấp quyền Tự cập nhật", this::openUnknownSourcesSettings);
+        } else {
+            openUnknownSourcesSettings();
+        }
+    }
+
+    private void openUnknownSourcesSettings() {
+        store.setSettingsBypassUntilMs(System.currentTimeMillis() + 45000L);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                return;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+        } catch (Throwable ignored) {}
+    }
+
     private void showParentPinPrompt() {
+        showParentPinPrompt("🔐 Về Màn hình Bố Mẹ", this::switchToParentHome);
+    }
+
+    private void showParentPinPrompt(String dialogTitle, Runnable onVerified) {
         final StringBuilder entered = new StringBuilder();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -716,7 +816,7 @@ public final class MainActivity extends Activity {
         box.addView(dotsTv);
 
         TextView errTv = new TextView(this);
-        errTv.setText("Nhập mã PIN để chuyển về Màn hình Bố Mẹ");
+        errTv.setText("Nhập mã PIN của Bố Mẹ");
         errTv.setTextColor(Color.parseColor("#94A3B8"));
         errTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         errTv.setGravity(Gravity.CENTER);
@@ -724,7 +824,7 @@ public final class MainActivity extends Activity {
         box.addView(errTv);
 
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("🔐 Về Màn hình Bố Mẹ")
+                .setTitle(dialogTitle)
                 .setView(box)
                 .setNegativeButton("Hủy", null)
                 .create();
@@ -742,7 +842,7 @@ public final class MainActivity extends Activity {
         Runnable checkPin = () -> {
             if (entered.toString().equals(store.getPinCode())) {
                 dlg.dismiss();
-                switchToParentHome();
+                if (onVerified != null) onVerified.run();
             }
         };
 
@@ -778,7 +878,7 @@ public final class MainActivity extends Activity {
                     } else if ("✓".equals(k)) {
                         if (entered.toString().equals(store.getPinCode())) {
                             dlg.dismiss();
-                            switchToParentHome();
+                            if (onVerified != null) onVerified.run();
                         } else {
                             int cnt = entered.length();
                             entered.setLength(0);

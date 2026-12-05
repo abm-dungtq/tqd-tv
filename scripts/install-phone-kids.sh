@@ -25,9 +25,10 @@ echo "✅ Thiết bị ADB: $SERIAL"
 echo "📦 Đang cài đặt TQD KidGuard Phone..."
 adb -s "$SERIAL" install -r "$APK_PATH"
 
-echo "🔐 Đang cấp quyền Thống kê sử dụng (GET_USAGE_STATS) & Hiển thị nổi (SYSTEM_ALERT_WINDOW)..."
+echo "🔐 Đang cấp quyền Thống kê sử dụng (GET_USAGE_STATS), Hiển thị nổi & Tự động cập nhật..."
 adb -s "$SERIAL" shell appops set com.tqd.kidsphone GET_USAGE_STATS allow || true
 adb -s "$SERIAL" shell appops set com.tqd.kidsphone SYSTEM_ALERT_WINDOW allow || true
+adb -s "$SERIAL" shell appops set com.tqd.kidsphone REQUEST_INSTALL_PACKAGES allow || true
 
 echo "🏠 Đặt TQD KidGuard làm Màn hình chính mặc định..."
 adb -s "$SERIAL" shell cmd package set-home-activity com.tqd.kidsphone/.MainActivity || true

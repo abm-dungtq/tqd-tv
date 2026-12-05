@@ -615,7 +615,62 @@ async function runTests() {
     assert.equal(resolveSetMode.body.remainingSec, 900);
     console.log("[PASS] 13. Exact Remaining Time, Race-Condition Guard, Set Mode & Live Activity");
 
-    console.log("\nALL 13 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+    // 14. OTA Auto-Update Release Metadata, Checksum & Remote Trigger
+    const latestRes = await req("/api/app/latest");
+    assert.equal(latestRes.status, 200);
+    assert.ok(latestRes.body.release.versionCode >= 6);
+    assert.equal(latestRes.body.release.versionName, "3.5");
+    assert.match(latestRes.body.release.sha256, /^[a-f0-9]{64}$/i);
+    assert.ok(latestRes.body.release.sizeBytes > 10000);
+    assert.ok(latestRes.body.release.apkUrl.includes("/phone.apk"));
+
+    // Flush any queued command then report older app version (3.4 / #5)
+    await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+    const syncVer = await req("/api/device/sync", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        appVersionCode: 5,
+        appVersionName: "3.4",
+        canInstallUpdates: true,
+        updateStatus: "available"
+      }
+    });
+    assert.equal(syncVer.status, 200);
+    assert.equal(syncVer.body.latestRelease.versionName, "3.5");
+    assert.equal(syncVer.body.latestRelease.sha256, latestRes.body.release.sha256);
+
+    const meVer = await req("/api/me", { token: parentToken });
+    assert.equal(meVer.status, 200);
+    assert.equal(meVer.body.latestRelease.versionName, "3.5");
+    const devVer = meVer.body.devices.find(d => d.deviceId === "phone_test01");
+    assert.equal(devVer.runtime.appVersionCode, 5);
+    assert.equal(devVer.runtime.appVersionName, "3.4");
+    assert.equal(devVer.runtime.canInstallUpdates, true);
+
+    const trigUpd = await req("/api/devices/command", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", commandType: "update_app", payload: {} }
+    });
+    assert.equal(trigUpd.status, 200);
+
+    const syncUpdCmd = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+    const updCmd = syncUpdCmd.body.commands.find(c => c.commandType === "update_app");
+    assert.ok(updCmd);
+    assert.equal(updCmd.payload.versionCode, latestRes.body.release.versionCode);
+    assert.equal(updCmd.payload.sha256, latestRes.body.release.sha256);
+    assert.equal(updCmd.payload.forcePrompt, true);
+    console.log("[PASS] 14. OTA Auto-Update Release Metadata, Checksum & Remote Trigger");
+
+    console.log("\nALL 14 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
   } catch (err) {
     console.error("TEST FAILED:", err);
     console.error("WRANGLER LOGS:\n" + logs);

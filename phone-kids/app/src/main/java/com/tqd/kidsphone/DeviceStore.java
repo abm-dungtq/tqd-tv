@@ -202,6 +202,33 @@ public final class DeviceStore {
     public long getLastRequestSentMs() { return sp.getLong("last_req_sent_ms", 0L); }
     public void setLastRequestSentMs(long ts) { sp.edit().putLong("last_req_sent_ms", ts).apply(); }
 
+    public long getUpdateBypassUntilMs() { return sp.getLong("update_bypass_until_ms", 0L); }
+    public void setUpdateBypassUntilMs(long ts) { sp.edit().putLong("update_bypass_until_ms", ts).apply(); }
+
+    public long getSettingsBypassUntilMs() { return sp.getLong("settings_bypass_until_ms", 0L); }
+    public void setSettingsBypassUntilMs(long ts) { sp.edit().putLong("settings_bypass_until_ms", ts).apply(); }
+
+    public int getLatestVersionCode() { return sp.getInt("latest_ver_code", 0); }
+    public void setLatestVersionCode(int v) { sp.edit().putInt("latest_ver_code", Math.max(0, v)).apply(); }
+
+    public String getLatestVersionName() { return sp.getString("latest_ver_name", ""); }
+    public void setLatestVersionName(String s) { sp.edit().putString("latest_ver_name", s != null ? s : "").apply(); }
+
+    public String getLatestApkUrl() { return sp.getString("latest_apk_url", ""); }
+    public void setLatestApkUrl(String s) { sp.edit().putString("latest_apk_url", s != null ? s : "").apply(); }
+
+    public String getLatestApkSha256() { return sp.getString("latest_apk_sha256", ""); }
+    public void setLatestApkSha256(String s) { sp.edit().putString("latest_apk_sha256", s != null ? s : "").apply(); }
+
+    public String getLatestReleaseNotes() { return sp.getString("latest_rel_notes", ""); }
+    public void setLatestReleaseNotes(String s) { sp.edit().putString("latest_rel_notes", s != null ? s : "").apply(); }
+
+    public String getUpdateStatus() { return sp.getString("update_status", "up_to_date"); }
+    public void setUpdateStatus(String s) { sp.edit().putString("update_status", s != null ? s : "up_to_date").apply(); }
+
+    public long getLastAutoDownloadAttemptMs() { return sp.getLong("last_auto_dl_ms", 0L); }
+    public void setLastAutoDownloadAttemptMs(long ts) { sp.edit().putLong("last_auto_dl_ms", ts).apply(); }
+
     private void resetDailyIfNeeded() {
         String today = todayKey();
         String savedDay = sp.getString("bonus_day_key", "");
