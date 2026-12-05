@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -40,6 +41,22 @@ public final class UsageTracker {
             this.pkg = pkg;
             this.label = label;
             this.minutes = minutes;
+        }
+    }
+
+    public static final class SessionItem {
+        public final String pkg;
+        public final String label;
+        public final String category;
+        public final long startedAt;
+        public final int durationSec;
+
+        public SessionItem(String pkg, String label, String category, long startedAt, int durationSec) {
+            this.pkg = pkg;
+            this.label = label;
+            this.category = category;
+            this.startedAt = startedAt;
+            this.durationSec = durationSec;
         }
     }
 
@@ -181,13 +198,62 @@ public final class UsageTracker {
         }
     }
 
+    public static String classifyCategory(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "app";
+        String low = pkg.toLowerCase(Locale.US);
+        if (low.contains("youtube") || low.contains("tiktok") || low.contains("musically")
+                || low.contains("netflix") || low.contains("vieon") || low.contains("fptplay")
+                || low.contains("vtv") || low.contains("tv360") || low.contains("zingtv")
+                || low.contains("smarttube") || low.contains("video")) {
+            return "video";
+        }
+        if (low.contains("freefire") || low.contains("roblox") || low.contains("minecraft")
+                || low.contains("pubg") || low.contains("garena") || low.contains("ngoisao")
+                || low.contains("lienquan") || low.contains("brawl") || low.contains("game")
+                || low.contains("chess") || low.contains("craft") || low.contains("playgames")) {
+            return "game";
+        }
+        if (low.contains("duolingo") || low.contains("vioedu") || low.contains("azota")
+                || low.contains("olm") || low.contains("classroom") || low.contains("monkey")
+                || low.contains("elsa") || low.contains("translate") || low.contains("khan")
+                || low.contains("docs") || low.contains("acrobat") || low.contains("dictionary")) {
+            return "study";
+        }
+        if (low.contains("facebook") || low.contains("orca") || low.contains("zalo")
+                || low.contains("instagram") || low.contains("discord") || low.contains("telegram")
+                || low.contains("snapchat") || low.contains("threads") || low.contains("viber")) {
+            return "social";
+        }
+        if (low.contains("chrome") || low.contains("browser") || low.contains("firefox")
+                || low.contains("opera") || low.contains("edgemicro") || low.contains("coccoc")
+                || low.contains("ucmobile")) {
+            return "browser";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(pkg, 0);
+                switch (ai.category) {
+                    case ApplicationInfo.CATEGORY_GAME:
+                        return "game";
+                    case ApplicationInfo.CATEGORY_VIDEO:
+                        return "video";
+                    case ApplicationInfo.CATEGORY_SOCIAL:
+                        return "social";
+                    default:
+                        break;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return "app";
+    }
+
     public static String getForegroundPackage(Context ctx) {
         if (!hasUsageAccess(ctx)) return "";
         try {
             UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
             if (usm == null) return "";
             long now = System.currentTimeMillis();
-            UsageEvents events = usm.queryEvents(now - 20000L, now);
+            UsageEvents events = usm.queryEvents(now - 6 * 3600000L, now);
             if (events == null) return "";
             UsageEvents.Event ev = new UsageEvents.Event();
             String lastPkg = "";
@@ -197,12 +263,101 @@ public final class UsageTracker {
                 if (t == UsageEvents.Event.MOVE_TO_FOREGROUND
                         || (Build.VERSION.SDK_INT >= 29 && t == UsageEvents.Event.ACTIVITY_RESUMED)) {
                     if (ev.getPackageName() != null) lastPkg = ev.getPackageName();
+                } else if (t == 16) { // UsageEvents.Event.SCREEN_NON_INTERACTIVE
+                    lastPkg = "";
                 }
             }
             return lastPkg;
         } catch (Throwable e) {
             return "";
         }
+    }
+
+    public static List<SessionItem> collectRecentSessions(Context ctx, int limit) {
+        List<SessionItem> sessions = new ArrayList<>();
+        if (!hasUsageAccess(ctx)) return sessions;
+        try {
+            UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (usm == null) return sessions;
+
+            Calendar cal = Calendar.getInstance();
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            long start = cal.getTimeInMillis();
+            long now = System.currentTimeMillis();
+
+            UsageEvents events = usm.queryEvents(start, now);
+            if (events == null) return sessions;
+
+            Set<String> excluded = getAlwaysAllowedSystemPackages(ctx);
+            UsageEvents.Event ev = new UsageEvents.Event();
+            String openPkg = "";
+            long openTs = 0L;
+
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev);
+                int t = ev.getEventType();
+                long ts = ev.getTimeStamp();
+                String pkg = ev.getPackageName();
+                boolean isFg = (t == UsageEvents.Event.MOVE_TO_FOREGROUND)
+                        || (Build.VERSION.SDK_INT >= 29 && t == UsageEvents.Event.ACTIVITY_RESUMED);
+
+                if (isFg && pkg != null && !pkg.isEmpty()) {
+                    if (!openPkg.isEmpty() && !openPkg.equals(pkg)) {
+                        appendOrMergeSession(ctx, sessions, excluded, openPkg, openTs, ts);
+                        openPkg = pkg;
+                        openTs = ts;
+                    } else if (openPkg.isEmpty()) {
+                        openPkg = pkg;
+                        openTs = ts;
+                    }
+                } else if (t == 16 && !openPkg.isEmpty()) { // SCREEN_NON_INTERACTIVE
+                    appendOrMergeSession(ctx, sessions, excluded, openPkg, openTs, ts);
+                    openPkg = "";
+                    openTs = 0L;
+                }
+            }
+
+            if (!openPkg.isEmpty() && openTs > 0L && now > openTs) {
+                appendOrMergeSession(ctx, sessions, excluded, openPkg, openTs, now);
+            }
+
+            Collections.reverse(sessions);
+            if (sessions.size() > limit) {
+                return new ArrayList<>(sessions.subList(0, limit));
+            }
+            return sessions;
+        } catch (Throwable e) {
+            return sessions;
+        }
+    }
+
+    private static void appendOrMergeSession(
+            Context ctx,
+            List<SessionItem> list,
+            Set<String> excluded,
+            String pkg,
+            long startMs,
+            long endMs
+    ) {
+        if (pkg == null || pkg.isEmpty() || excluded.contains(pkg) || pkg.contains("launcher")) return;
+        int durSec = (int) Math.max(0L, (endMs - startMs) / 1000L);
+        if (durSec < 5) return;
+
+        if (!list.isEmpty()) {
+            SessionItem prev = list.get(list.size() - 1);
+            long prevEnd = prev.startedAt + prev.durationSec * 1000L;
+            if (prev.pkg.equals(pkg) && (startMs - prevEnd) <= 15000L) {
+                int mergedSec = (int) Math.max(prev.durationSec, (endMs - prev.startedAt) / 1000L);
+                list.set(list.size() - 1, new SessionItem(pkg, prev.label, prev.category, prev.startedAt, mergedSec));
+                return;
+            }
+        }
+        String label = getAppLabel(ctx, pkg);
+        String category = classifyCategory(ctx, pkg);
+        list.add(new SessionItem(pkg, label, category, startMs, durSec));
     }
 
     public static DailySummary collectDailyUsage(Context ctx) {

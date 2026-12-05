@@ -130,6 +130,78 @@ public final class DeviceStore {
     public int getUsedTodayMin() { return sp.getInt("used_today_min", 0); }
     public void setUsedTodayMin(int m) { sp.edit().putInt("used_today_min", Math.max(0, m)).apply(); }
 
+    private void ensureQuotaDay() {
+        String today = todayKey();
+        if (!sp.getBoolean("quota_v34_init", false)) {
+            int initRemSec = Math.max(0, (getDailyLimitMin() - getUsedTodayMin()) * 60);
+            sp.edit()
+                    .putBoolean("quota_v34_init", true)
+                    .putString("quota_day_key", today)
+                    .putInt("remaining_sec", initRemSec)
+                    .putInt("used_active_sec", getUsedTodayMin() * 60)
+                    .putInt("bonus_today_min", 0)
+                    .putLong("temp_unlock_until", 0L)
+                    .apply();
+            return;
+        }
+        String savedDay = sp.getString("quota_day_key", "");
+        if (!today.equals(savedDay)) {
+            sp.edit()
+                    .putString("quota_day_key", today)
+                    .putInt("remaining_sec", getDailyLimitMin() * 60)
+                    .putInt("used_active_sec", 0)
+                    .putInt("bonus_today_min", 0)
+                    .putLong("temp_unlock_until", 0L)
+                    .apply();
+        }
+    }
+
+    public int getRemainingSec() {
+        ensureQuotaDay();
+        return Math.max(0, sp.getInt("remaining_sec", getDailyLimitMin() * 60));
+    }
+
+    public void setRemainingSec(int sec) {
+        ensureQuotaDay();
+        int clamped = Math.max(0, Math.min(86400, sec));
+        sp.edit().putInt("remaining_sec", clamped).apply();
+    }
+
+    public int decrementRemainingSec(int deltaSec) {
+        if (deltaSec <= 0) return getRemainingSec();
+        ensureQuotaDay();
+        int next = Math.max(0, sp.getInt("remaining_sec", 0) - deltaSec);
+        sp.edit().putInt("remaining_sec", next).apply();
+        return next;
+    }
+
+    public int addRemainingSec(int addSec) {
+        ensureQuotaDay();
+        int cur = Math.max(0, sp.getInt("remaining_sec", 0));
+        int next = Math.max(0, Math.min(86400, cur + addSec));
+        sp.edit().putInt("remaining_sec", next).apply();
+        return next;
+    }
+
+    public int getUsedActiveSec() {
+        ensureQuotaDay();
+        return Math.max(0, sp.getInt("used_active_sec", 0));
+    }
+
+    public void incrementUsedActiveSec(int deltaSec) {
+        if (deltaSec <= 0) return;
+        ensureQuotaDay();
+        int next = Math.max(0, sp.getInt("used_active_sec", 0) + deltaSec);
+        sp.edit().putInt("used_active_sec", next).apply();
+    }
+
+    public int getUsedActiveMin() {
+        return getUsedActiveSec() / 60;
+    }
+
+    public long getLastRequestSentMs() { return sp.getLong("last_req_sent_ms", 0L); }
+    public void setLastRequestSentMs(long ts) { sp.edit().putLong("last_req_sent_ms", ts).apply(); }
+
     private void resetDailyIfNeeded() {
         String today = todayKey();
         String savedDay = sp.getString("bonus_day_key", "");

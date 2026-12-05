@@ -11,6 +11,55 @@ let usageData = null;
 let requestsList = [];
 let rewardsList = [];
 let lastPendingCount = 0;
+let lastSeenReqSig = "";
+let floatingHideTimer = null;
+
+const CAT_META = {
+  game: { icon: "🎮", label: "Game" },
+  video: { icon: "🎬", label: "Video / Phim" },
+  study: { icon: "📚", label: "Học tập" },
+  social: { icon: "💬", label: "Mạng xã hội" },
+  browser: { icon: "🌐", label: "Trình duyệt" },
+  app: { icon: "📱", label: "Ứng dụng" }
+};
+
+function classifyAppCategory(pkg, label, knownCat) {
+  if (knownCat && CAT_META[knownCat] && knownCat !== "app") return knownCat;
+  const hay = (String(pkg || "") + " " + String(label || "")).toLowerCase();
+  if (/youtube|tiktok|musically|netflix|vieon|fptplay|vtv|tv360|zingtv|smarttube|video/.test(hay)) return "video";
+  if (/freefire|roblox|minecraft|pubg|garena|lienquan|brawl|game|chess|craft/.test(hay)) return "game";
+  if (/duolingo|vioedu|azota|olm|classroom|monkey|elsa|translate|khan|docs|pdf|dictionary/.test(hay)) return "study";
+  if (/facebook|orca|messenger|zalo|instagram|discord|telegram|snapchat|threads|viber/.test(hay)) return "social";
+  if (/chrome|browser|firefox|opera|edge|coccoc/.test(hay)) return "browser";
+  return knownCat && CAT_META[knownCat] ? knownCat : "app";
+}
+
+function fmtDurVi(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  if (s < 60) return s + " giây";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + " phút";
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return h + "g " + (rem ? (rem + "p") : "");
+}
+
+function fmtHourMin(ts) {
+  if (!ts) return "--:--";
+  try {
+    const d = new Date(Number(ts));
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  } catch (_) {
+    return "--:--";
+  }
+}
+
+function getDeviceRemainingSec(dev) {
+  if (!dev) return 0;
+  const rt = dev.runtime || {};
+  if (typeof rt.remainingSec === "number") return Math.max(0, Math.round(rt.remainingSec));
+  return Math.max(0, (Number(dev.dailyLimitMin || 120) - Number(dev.usedTodayMin || 0)) * 60);
+}
 
 // MQTT state (for Android TV & legacy Tablet live control)
 let wsMqtt = null;
@@ -427,23 +476,169 @@ function renderActiveDeviceState() {
     batPill.className = "pill";
   }
 
-  const used = Number(dev.usedTodayMin || 0);
-  const limit = Number(dev.dailyLimitMin || 120) + Number(rt.bonusTodayMin || 0);
-  document.getElementById("screenTimeText").textContent = used + " / " + limit + " phút" + (rt.bonusTodayMin ? (" (+" + rt.bonusTodayMin + "p thưởng)") : "");
-  const pct = Math.min(100, Math.round((used * 100) / Math.max(1, limit)));
+  const screenOnPill = document.getElementById("screenOnPill");
+  const isScreenOn = rt.screenOn !== false;
+  if (screenOnPill) {
+    if (!online) {
+      screenOnPill.textContent = "⚪ Chờ đồng bộ";
+      screenOnPill.className = "pill";
+    } else if (isScreenOn) {
+      screenOnPill.textContent = "🟢 Màn hình sáng";
+      screenOnPill.className = "pill ok";
+    } else {
+      screenOnPill.textContent = "🌙 Tắt màn hình";
+      screenOnPill.className = "pill warn";
+    }
+  }
+
+  const remSec = getDeviceRemainingSec(dev);
+  const remMinExact = Math.floor(remSec / 60);
+  const remMinCeil = remSec > 0 ? Math.max(1, Math.ceil(remSec / 60)) : 0;
+  const usedMin = typeof rt.usedActiveMin === "number" ? Number(rt.usedActiveMin) : Number(dev.usedTodayMin || 0);
+  const limitMin = Number(dev.dailyLimitMin || 120);
+  const denomMin = Math.max(1, limitMin, usedMin + remMinCeil);
+
+  // Update SVG Countdown Ring (r=46 -> C=289.03)
+  const ringArc = document.getElementById("timeRingArc");
+  const ringVal = document.getElementById("timeRingValue");
+  const ringSub = document.getElementById("timeRingSub");
+  if (ringArc && ringVal && ringSub) {
+    const circ = 289.03;
+    const ratio = locked || remSec <= 0 ? 0 : Math.min(1, remSec / (denomMin * 60));
+    ringArc.style.strokeDashoffset = String((circ * (1 - ratio)).toFixed(2));
+    if (locked || remSec <= 0) {
+      ringArc.style.stroke = "#ef4444";
+      ringVal.textContent = locked ? "🔒 Khóa" : "0p";
+      ringSub.textContent = remSec <= 0 ? "Hết giờ" : (remMinExact + "p còn");
+    } else {
+      ringArc.style.stroke = remMinCeil <= 10 ? "#ef4444" : (remMinCeil <= 30 ? "#f59e0b" : "#22c55e");
+      ringVal.textContent = remSec < 60 ? (remSec + "s") : (remMinExact + "p");
+      ringSub.textContent = "Còn lại";
+    }
+  }
+
+  document.getElementById("screenTimeText").textContent = "Còn lại: " + fmtDurVi(remSec) + " • Đã dùng: " + usedMin + " / " + limitMin + "p";
+  const pct = Math.min(100, Math.round((remSec * 100) / Math.max(1, denomMin * 60)));
   const bar = document.getElementById("screenTimeBar");
   bar.style.width = pct + "%";
-  bar.className = "progress-fill" + (pct >= 90 ? " danger" : (pct >= 75 ? " warn" : ""));
+  bar.className = "progress-fill" + (remMinCeil <= 10 ? " danger" : (remMinCeil <= 30 ? " warn" : ""));
 
   const tb = document.getElementById("timerStatusBanner");
   if (locked) {
     tb.classList.remove("hidden");
-    tb.textContent = "🔒 Thiết bị đang khóa. Con có thể bấm 'Xin bố mẹ thêm giờ' hoặc bố mẹ bấm Mở khóa tại đây.";
+    tb.textContent = remSec <= 0
+      ? "⛔ Đã hết thời gian — máy tự khóa. Đặt thêm phút (+15p hoặc số phút mong muốn) để mở lại."
+      : "🔒 Thiết bị đang khóa. Con có thể bấm xin thêm giờ hoặc bố mẹ bấm Mở khóa tại đây.";
   } else if (st.parental && st.parental.remainingSec > 0) {
     tb.classList.remove("hidden");
     tb.textContent = "⏳ Đang đếm ngược khóa sau " + Math.ceil(st.parental.remainingSec / 60) + " phút";
   } else {
     tb.classList.add("hidden");
+  }
+
+  // Live Activity Monitor & Recent App Timeline
+  const liveBadge = document.getElementById("liveActivityBadge");
+  const liveEmoji = document.getElementById("liveAppEmoji");
+  const liveName = document.getElementById("liveAppName");
+  const liveMeta = document.getElementById("liveAppMeta");
+  const liveBlkBtn = document.getElementById("liveBlockAppBtn");
+  if (liveBadge && liveEmoji && liveName && liveMeta) {
+    const curPkg = rt.currentApp || "";
+    const curLbl = rt.currentAppLabel || curPkg;
+    const catKey = classifyAppCategory(curPkg, curLbl, rt.currentAppCategory);
+    const cat = CAT_META[catKey] || CAT_META.app;
+    if (!online) {
+      liveBadge.className = "pill";
+      liveBadge.textContent = "⚪ Ngoại tuyến";
+      liveEmoji.textContent = "📡";
+      liveName.textContent = curLbl || "Đang chờ kết nối lại";
+      liveMeta.textContent = "Đồng bộ gần nhất: " + fmtTimeAgo(dev.lastSeenAt);
+      if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
+    } else if (!isScreenOn) {
+      liveBadge.className = "pill warn";
+      liveBadge.textContent = "🌙 Tắt màn hình";
+      liveEmoji.textContent = "🌙";
+      liveName.textContent = "Bé đang tắt màn hình điện thoại";
+      liveMeta.textContent = "Thời gian còn lại tạm dừng đếm cho đến khi bật màn hình";
+      if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
+    } else if (locked) {
+      liveBadge.className = "pill danger";
+      liveBadge.textContent = "🔒 Đang ở màn khóa";
+      liveEmoji.textContent = "🔒";
+      liveName.textContent = "Màn hình khóa phụ huynh";
+      liveMeta.textContent = "Thiết bị đang bị khóa — chờ mở khóa hoặc duyệt giờ";
+      if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
+    } else if (inParentMode) {
+      liveBadge.className = "pill warn";
+      liveBadge.textContent = "👨‍👩‍👧 Màn Bố Mẹ";
+      liveEmoji.textContent = "👨‍👩‍👧";
+      liveName.textContent = curLbl || "Giao diện Bố Mẹ";
+      liveMeta.textContent = "Đang tạm thoát Chế độ Trẻ em";
+      if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
+    } else if (curPkg && curPkg !== "com.tqd.kidsphone") {
+      liveBadge.className = "pill ok";
+      liveBadge.innerHTML = '<span class="live-pulse"></span>Đang dùng';
+      liveEmoji.textContent = cat.icon;
+      liveName.textContent = curLbl;
+      liveMeta.textContent = cat.label + " • Mở liên tục " + fmtDurVi(rt.currentAppSessionSec || 0);
+      if (liveBlkBtn) {
+        const isBlk = isAppBlockedForDevice(dev, curPkg);
+        liveBlkBtn.classList.remove("hidden");
+        liveBlkBtn.textContent = isBlk ? "✅ Đã chặn" : "🚫 Chặn ngay";
+        liveBlkBtn.className = isBlk ? "btn ghost sm" : "btn danger sm";
+      }
+    } else {
+      liveBadge.className = "pill ok";
+      liveBadge.innerHTML = '<span class="live-pulse"></span>Trực tuyến';
+      liveEmoji.textContent = "🛡️";
+      liveName.textContent = "Màn hình chính Trẻ em";
+      liveMeta.textContent = "Bé đang ở trang chủ chọn công cụ / app";
+      if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
+    }
+  }
+
+  const tlWrap = document.getElementById("recentActivityList");
+  if (tlWrap) {
+    tlWrap.innerHTML = "";
+    const rec = Array.isArray(rt.recentActivity) ? rt.recentActivity : [];
+    if (!rec.length) {
+      tlWrap.innerHTML = '<div class="muted">Chưa có phiên dùng app nào hôm nay (đảm bảo đã cấp quyền Thống kê sử dụng trên máy con).</div>';
+    } else {
+      rec.slice(0, 10).forEach(s => {
+        const catKey = classifyAppCategory(s.pkg, s.label, s.category);
+        const cat = CAT_META[catKey] || CAT_META.app;
+        const item = document.createElement("div");
+        item.className = "timeline-item";
+        const left = document.createElement("div");
+        left.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0;flex:1";
+        const ico = document.createElement("span");
+        ico.style.fontSize = "19px";
+        ico.textContent = cat.icon;
+        const txt = document.createElement("div");
+        txt.style.minWidth = "0";
+        const nm = document.createElement("div");
+        nm.style.cssText = "font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+        nm.textContent = s.label || s.pkg;
+        const sub = document.createElement("div");
+        sub.className = "muted";
+        sub.textContent = fmtHourMin(s.startedAt) + " • " + cat.label + " • " + fmtDurVi(s.durationSec);
+        txt.appendChild(nm);
+        txt.appendChild(sub);
+        left.appendChild(ico);
+        left.appendChild(txt);
+
+        const blk = isAppBlockedForDevice(dev, s.pkg);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = blk ? "btn ghost sm" : "btn danger sm";
+        btn.textContent = blk ? "✅ Bỏ chặn" : "🚫 Chặn";
+        btn.onclick = () => quickToggleBlockApp(s.pkg, s.label || s.pkg);
+
+        item.appendChild(left);
+        item.appendChild(btn);
+        tlWrap.appendChild(item);
+      });
+    }
   }
 
   document.getElementById("tvControlsWrap").classList.toggle("hidden", !isTv);
@@ -452,6 +647,132 @@ function renderActiveDeviceState() {
     const sl = document.getElementById("tvVolSlider");
     if (sl) { sl.max = st.max || 50; sl.value = st.vol; }
   }
+}
+
+function isAppBlockedForDevice(dev, pkg) {
+  if (!dev || !pkg) return false;
+  const pol = dev.policy || {};
+  if (pol.strictWhitelist) {
+    return !(pol.allowedPackages || []).includes(pkg);
+  }
+  return (pol.blockedPackages || []).includes(pkg);
+}
+
+async function adjustRemainingTime(deltaMin) {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const curMin = Math.round(getDeviceRemainingSec(dev) / 60);
+  const nextMin = Math.max(0, Math.min(720, curMin + deltaMin));
+  await sendSetRemainingTime(nextMin);
+}
+
+async function setExactRemainingTime(forcedMin) {
+  const inp = document.getElementById("exactRemainingInput");
+  const raw = forcedMin !== undefined ? forcedMin : parseInt(inp ? inp.value : "", 10);
+  if (Number.isNaN(raw) || raw < 0 || raw > 720) {
+    showToast("⚠️ Nhập số phút hợp lệ từ 0 đến 720!");
+    return;
+  }
+  if (inp && forcedMin === undefined) inp.value = "";
+  await sendSetRemainingTime(Math.round(raw));
+}
+
+async function sendSetRemainingTime(mins) {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  hap(18);
+  const { data } = await apiFetch("/api/devices/command", {
+    method: "POST",
+    body: {
+      deviceId: dev.deviceId,
+      commandType: "set_remaining_time",
+      payload: {
+        minutes: mins,
+        message: mins === 0 ? "Đã hết thời gian sử dụng hôm nay" : ("Bố mẹ đã đặt lại thời gian còn lại: " + mins + " phút")
+      }
+    }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể cập nhật thời gian"));
+    if (data && data.code === "subscription_expired") switchMainTab("account");
+    return;
+  }
+  dev.runtime = { ...(dev.runtime || {}), remainingSec: mins * 60 };
+  dev.isLocked = mins === 0;
+  renderDeviceStrip();
+  renderActiveDeviceState();
+  showToast(mins === 0 ? "⛔ Đã đặt 0 phút và khóa máy ngay!" : ("⏱️ Thời gian còn lại của bé hiện là: " + mins + " phút!"));
+}
+
+async function smartUnlockPrompt() {
+  const dev = getActiveDevice();
+  if (!dev) return;
+  const remSec = getDeviceRemainingSec(dev);
+  if (remSec <= 0) {
+    const inp = document.getElementById("exactRemainingInput");
+    if (inp) {
+      inp.value = "15";
+      inp.focus();
+      inp.select();
+    }
+    showToast("⚠️ Thời gian còn lại đang là 0 phút! Bấm +15p hoặc ✅ Đặt phút để mở khóa.");
+    return;
+  }
+  await quickCommand("unlock", 0);
+}
+
+async function quickBlockCurrentApp() {
+  const dev = getActiveDevice();
+  if (!dev || !dev.runtime || !dev.runtime.currentApp) return;
+  await quickToggleBlockApp(dev.runtime.currentApp, dev.runtime.currentAppLabel || dev.runtime.currentApp);
+}
+
+async function quickToggleBlockApp(pkg, label) {
+  const dev = getActiveDevice();
+  if (!dev || !pkg || pkg === "com.tqd.kidsphone") return;
+  hap(18);
+  const pol = { ...(dev.policy || {}) };
+  const blocked = new Set(pol.blockedPackages || []);
+  const allowed = new Set(pol.allowedPackages || []);
+  let nowBlocked = false;
+  if (pol.strictWhitelist) {
+    if (allowed.has(pkg)) {
+      allowed.delete(pkg);
+      blocked.add(pkg);
+      nowBlocked = true;
+    } else {
+      allowed.add(pkg);
+      blocked.delete(pkg);
+      nowBlocked = false;
+    }
+  } else {
+    if (blocked.has(pkg)) {
+      blocked.delete(pkg);
+      allowed.add(pkg);
+      nowBlocked = false;
+    } else {
+      blocked.add(pkg);
+      allowed.delete(pkg);
+      nowBlocked = true;
+    }
+  }
+  pol.blockedPackages = Array.from(blocked);
+  pol.allowedPackages = Array.from(allowed);
+
+  const { data } = await apiFetch("/api/devices/policy", {
+    method: "POST",
+    body: { deviceId: dev.deviceId, dailyLimitMin: Number(dev.dailyLimitMin || 120), policy: pol }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ Không thể cập nhật chặn ứng dụng");
+    return;
+  }
+  userDevices = data.devices || userDevices;
+  policyDraftDeviceId = "";
+  populatePolicyForm();
+  renderActiveDeviceState();
+  refreshUsageData();
+  showToast(nowBlocked ? ("🚫 Đã chặn " + (label || pkg) + "!") : ("✅ Đã mở lại " + (label || pkg) + "!"));
 }
 
 async function quickCommand(commandType, minutes) {
@@ -736,25 +1057,45 @@ async function refreshUsageData() {
   usageData = data;
   document.getElementById("usageDayBadge").textContent = data.dayKey;
 
+  const catWrap = document.getElementById("usageCatBreakdown");
+  if (catWrap) catWrap.innerHTML = "";
   const appsWrap = document.getElementById("todayAppsChart");
   appsWrap.innerHTML = "";
   const apps = data.apps || [];
   if (!apps.length) {
     appsWrap.innerHTML = '<div class="muted">Hôm nay thiết bị chưa gửi thống kê sử dụng.</div>';
   } else {
+    const catTotals = {};
     const maxMin = Math.max(1, ...apps.map(a => a.minutes));
     apps.forEach(a => {
+      const catKey = classifyAppCategory(a.pkg, a.label, a.category);
+      const cat = CAT_META[catKey] || CAT_META.app;
+      catTotals[catKey] = (catTotals[catKey] || 0) + Number(a.minutes || 0);
+
       const row = document.createElement("div");
       row.className = "usage-row";
       const hd = document.createElement("div");
       hd.className = "usage-head";
       const nm = document.createElement("span");
-      nm.textContent = a.label || a.pkg;
+      nm.textContent = cat.icon + " " + (a.label || a.pkg);
+
+      const rightWrap = document.createElement("span");
+      rightWrap.style.cssText = "display:inline-flex;align-items:center;gap:6px";
       const mn = document.createElement("span");
       mn.style.color = "#38bdf8";
       mn.textContent = a.minutes + " phút";
+      const blk = isAppBlockedForDevice(dev, a.pkg);
+      const blkBtn = document.createElement("button");
+      blkBtn.type = "button";
+      blkBtn.className = blk ? "btn ghost sm" : "btn danger sm";
+      blkBtn.style.padding = "2px 7px";
+      blkBtn.textContent = blk ? "✅ Bỏ chặn" : "🚫 Chặn";
+      blkBtn.onclick = () => quickToggleBlockApp(a.pkg, a.label || a.pkg);
+      rightWrap.appendChild(mn);
+      rightWrap.appendChild(blkBtn);
+
       hd.appendChild(nm);
-      hd.appendChild(mn);
+      hd.appendChild(rightWrap);
       const tr = document.createElement("div");
       tr.className = "progress-track";
       const fl = document.createElement("div");
@@ -765,6 +1106,18 @@ async function refreshUsageData() {
       row.appendChild(tr);
       appsWrap.appendChild(row);
     });
+
+    if (catWrap) {
+      Object.entries(catTotals)
+        .sort((a, b) => b[1] - a[1])
+        .forEach(([k, total]) => {
+          const cat = CAT_META[k] || CAT_META.app;
+          const chip = document.createElement("span");
+          chip.className = "pill " + (k === "study" ? "ok" : (k === "game" ? "danger" : "warn"));
+          chip.textContent = cat.icon + " " + cat.label + ": " + total + "p";
+          catWrap.appendChild(chip);
+        });
+    }
   }
 
   const wkWrap = document.getElementById("weeklyChart");
@@ -799,42 +1152,37 @@ async function refreshUsageData() {
 }
 
 // Requests & Approval Flow
-async function refreshRequests() {
-  if (!authToken) return;
-  const { data } = await apiFetch("/api/requests");
-  if (!data || !data.ok) return;
-  requestsList = data.requests || [];
-  const pending = requestsList.filter(r => r.status === "pending");
+function getPendingRequestsFiltered() {
+  const nowMs = Date.now();
+  return requestsList.filter(r => r.status === "pending" && (!r.expiresAt || r.expiresAt > nowMs));
+}
 
-  const card = document.getElementById("pendingRequestsCard");
-  const listEl = document.getElementById("pendingRequestsList");
-  const countPill = document.getElementById("pendingCountPill");
-  const navBadge = document.getElementById("navReqBadge");
+function fmtTtlClock(expiresAt) {
+  const remSec = Math.max(0, Math.floor((Number(expiresAt || 0) - Date.now()) / 1000));
+  const m = Math.floor(remSec / 60);
+  const s = remSec % 60;
+  return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+}
 
-  if (pending.length > lastPendingCount && "Notification" in window && Notification.permission === "granted") {
-    try {
-      const r0 = pending[0];
-      new Notification("🔔 " + (r0.deviceName || "Con") + " xin thêm giờ", { body: r0.reason || "Chạm để duyệt hoặc từ chối" });
-    } catch (_) {}
+function renderPendingRequestList(container, pendingList) {
+  if (!container) return;
+  container.innerHTML = "";
+  if (!pendingList.length) {
+    container.innerHTML = '<div class="muted">Hiện không có yêu cầu nào đang chờ duyệt.</div>';
+    return;
   }
-  lastPendingCount = pending.length;
 
-  countPill.textContent = pending.length + " chờ duyệt";
-  navBadge.textContent = String(pending.length);
-  navBadge.classList.toggle("hidden", pending.length === 0);
-  card.classList.toggle("hidden", pending.length === 0);
-
-  listEl.innerHTML = "";
-  pending.forEach(r => {
+  pendingList.forEach(r => {
     const reqMin = Math.max(5, Number(r.requestedMinutes || 15));
     const childLabel = r.childName ? (r.childName + " (" + (r.deviceName || r.deviceId) + ")") : (r.deviceName || r.deviceId);
     const devMatch = userDevices.find(d => d.deviceId === r.deviceId);
+    const attempts = Math.max(1, Number(r.attemptCount || 1));
 
     const item = document.createElement("div");
     item.className = "req-item";
 
     const head = document.createElement("div");
-    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px";
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap";
     const whoWrap = document.createElement("div");
     whoWrap.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0";
     const av = document.createElement("div");
@@ -845,12 +1193,23 @@ async function refreshRequests() {
     title.textContent = childLabel;
     whoWrap.appendChild(av);
     whoWrap.appendChild(title);
+    if (attempts > 1) {
+      const attPill = document.createElement("span");
+      attPill.className = "pill warn";
+      attPill.textContent = "🔁 Bấm " + attempts + " lần";
+      whoWrap.appendChild(attPill);
+    }
 
-    const tm = document.createElement("span");
-    tm.className = "muted";
-    tm.textContent = fmtTimeAgo(r.createdAt);
+    const ttlSpan = document.createElement("span");
+    ttlSpan.className = "pill req-ttl";
+    if (r.expiresAt) {
+      ttlSpan.setAttribute("data-expires", String(r.expiresAt));
+      ttlSpan.textContent = "⏳ Tự xóa sau " + fmtTtlClock(r.expiresAt);
+    } else {
+      ttlSpan.textContent = fmtTimeAgo(r.createdAt);
+    }
     head.appendChild(whoWrap);
-    head.appendChild(tm);
+    head.appendChild(ttlSpan);
 
     const sumBox = document.createElement("div");
     sumBox.className = "req-summary-box";
@@ -863,12 +1222,11 @@ async function refreshRequests() {
     sumBox.appendChild(askLine);
     sumBox.appendChild(reasonLine);
     if (devMatch) {
-      const rtMatch = devMatch.runtime || {};
-      const limitMatch = Number(devMatch.dailyLimitMin || 120) + Number(rtMatch.bonusTodayMin || 0);
+      const remSecDev = getDeviceRemainingSec(devMatch);
       const usageLine = document.createElement("div");
       usageLine.className = "muted";
       usageLine.style.marginTop = "2px";
-      usageLine.textContent = "Đã dùng hôm nay: " + Number(devMatch.usedTodayMin || 0) + " / " + limitMatch + " phút";
+      usageLine.textContent = "Hiện máy còn: " + fmtDurVi(remSecDev) + " • Đã dùng: " + Number(devMatch.usedTodayMin || 0) + "p";
       sumBox.appendChild(usageLine);
     }
 
@@ -890,8 +1248,138 @@ async function refreshRequests() {
     item.appendChild(head);
     item.appendChild(sumBox);
     item.appendChild(btns);
-    listEl.appendChild(item);
+    container.appendChild(item);
   });
+}
+
+function triggerFloatingReqNotif(reqObj) {
+  const el = document.getElementById("floatingReqNotif");
+  if (!el || !reqObj) return;
+  const childLabel = reqObj.childName
+    ? (reqObj.childName + " (" + (reqObj.deviceName || reqObj.deviceId) + ")")
+    : (reqObj.deviceName || "Con");
+  const reqMin = Math.max(5, Number(reqObj.requestedMinutes || 15));
+  const attempts = Math.max(1, Number(reqObj.attemptCount || 1));
+
+  renderAvatarEl(document.getElementById("fltReqAvatar"), reqObj.childAvatar, "🧒");
+  document.getElementById("fltReqTitle").textContent = "🔔 " + childLabel + " xin +" + reqMin + " phút" + (attempts > 1 ? (" (bấm " + attempts + " lần)") : "");
+  document.getElementById("fltReqSub").textContent = reqObj.reason || "Chạm Xem để duyệt hoặc từ chối (tự ẩn sau 15p)";
+
+  // Reset CSS animation cleanly
+  const bar = document.getElementById("fltReqProgress");
+  if (bar) {
+    bar.style.animation = "none";
+    void bar.offsetWidth;
+    bar.style.animation = "";
+  }
+  el.classList.add("show");
+  clearTimeout(floatingHideTimer);
+  floatingHideTimer = setTimeout(() => hideFloatingReqNotif(), 8000);
+}
+
+function hideFloatingReqNotif() {
+  clearTimeout(floatingHideTimer);
+  const el = document.getElementById("floatingReqNotif");
+  if (el) el.classList.remove("show");
+}
+
+function openReqInboxModal() {
+  hideFloatingReqNotif();
+  document.getElementById("reqInboxModal").classList.add("open");
+}
+
+function closeReqInboxModal() {
+  document.getElementById("reqInboxModal").classList.remove("open");
+}
+
+function openReqInboxFromFloating() {
+  hideFloatingReqNotif();
+  const pending = getPendingRequestsFiltered();
+  if (pending.length === 1) {
+    openResolveReqModal(pending[0], "approve", Math.max(5, Number(pending[0].requestedMinutes || 15)), false);
+  } else {
+    openReqInboxModal();
+  }
+}
+
+async function clearAllPendingRequests() {
+  const { data } = await apiFetch("/api/requests/clear-pending", { method: "POST", body: {} });
+  if (!data || !data.ok) {
+    showToast("⚠️ Không thể dọn các yêu cầu đang chờ");
+    return;
+  }
+  hideFloatingReqNotif();
+  showToast("🧹 Đã đóng " + Number(data.clearedCount || 0) + " yêu cầu chờ duyệt!");
+  await refreshRequests();
+}
+
+function tickRequestCountdowns() {
+  const els = document.querySelectorAll(".req-ttl[data-expires]");
+  let expiredAny = false;
+  els.forEach(el => {
+    const exp = Number(el.getAttribute("data-expires") || 0);
+    if (!exp) return;
+    if (exp <= Date.now()) {
+      expiredAny = true;
+      el.textContent = "⏳ Đã hết hạn";
+    } else {
+      el.textContent = "⏳ Tự xóa sau " + fmtTtlClock(exp);
+    }
+  });
+  if (expiredAny) {
+    refreshRequests();
+  }
+}
+
+async function refreshRequests() {
+  if (!authToken) return;
+  const { data } = await apiFetch("/api/requests");
+  if (!data || !data.ok) return;
+  requestsList = data.requests || [];
+  const pending = getPendingRequestsFiltered();
+
+  if (pending.length > lastPendingCount && "Notification" in window && Notification.permission === "granted") {
+    try {
+      const r0 = pending[0];
+      const lbl = r0.childName || r0.deviceName || "Con";
+      new Notification("🔔 " + lbl + " xin +" + (r0.requestedMinutes || 15) + " phút", {
+        body: r0.reason || "Mở tv.tqd.me để xem (tự xóa sau 15 phút)"
+      });
+    } catch (_) {}
+  }
+  lastPendingCount = pending.length;
+
+  const bellBadge = document.getElementById("notifBellBadge");
+  if (bellBadge) {
+    bellBadge.textContent = String(pending.length);
+    bellBadge.classList.toggle("hidden", pending.length === 0);
+  }
+  const navBadge = document.getElementById("navReqBadge");
+  if (navBadge) {
+    navBadge.textContent = String(pending.length);
+    navBadge.classList.toggle("hidden", pending.length === 0);
+  }
+  const tabCount = document.getElementById("tabPendingCountPill");
+  if (tabCount) tabCount.textContent = String(pending.length);
+  const tabClr = document.getElementById("tabClearPendingBtn");
+  if (tabClr) tabClr.classList.toggle("hidden", pending.length === 0);
+  const modClr = document.getElementById("modalClearPendingBtn");
+  if (modClr) modClr.classList.toggle("hidden", pending.length === 0);
+
+  if (pending.length > 0) {
+    const r0 = pending[0];
+    const sig = String(r0.id) + ":" + String(r0.attemptCount || 1);
+    if (sig !== lastSeenReqSig) {
+      lastSeenReqSig = sig;
+      triggerFloatingReqNotif(r0);
+    }
+  } else {
+    lastSeenReqSig = "";
+    hideFloatingReqNotif();
+  }
+
+  renderPendingRequestList(document.getElementById("tabPendingRequestsList"), pending);
+  renderPendingRequestList(document.getElementById("inboxModalList"), pending);
 
   const hist = document.getElementById("requestHistoryList");
   if (hist) {
@@ -926,8 +1414,20 @@ async function refreshRequests() {
 }
 
 let activeResolveReq = null;
+let resolveReqMode = "set";
+
+function setResolveReqMode(mode) {
+  resolveReqMode = mode === "add" ? "add" : "set";
+  const setBtn = document.getElementById("resReqModeSetBtn");
+  const addBtn = document.getElementById("resReqModeAddBtn");
+  if (setBtn) setBtn.className = "btn sm " + (resolveReqMode === "set" ? "primary" : "ghost");
+  if (addBtn) addBtn.className = "btn sm " + (resolveReqMode === "add" ? "primary" : "ghost");
+  updateResolveReqPreview();
+}
 
 function openResolveReqModal(reqObj, mode, initialMins, focusCustom) {
+  hideFloatingReqNotif();
+  closeReqInboxModal();
   activeResolveReq = reqObj;
   const reqMin = Math.max(5, Number((reqObj && reqObj.requestedMinutes) || 15));
   const childLabel = reqObj
@@ -947,6 +1447,22 @@ function openResolveReqModal(reqObj, mode, initialMins, focusCustom) {
   const appText = reqObj && reqObj.appLabel ? (" • App: " + reqObj.appLabel) : "";
   const reasonText = reqObj && reqObj.reason ? reqObj.reason : "Xin bố mẹ mở khóa";
   document.getElementById("resReqOriginalText").textContent = "Con đang xin: +" + reqMin + " phút" + appText + " — " + reasonText;
+
+  const devMatch = reqObj ? userDevices.find(d => d.deviceId === reqObj.deviceId) : getActiveDevice();
+  const curRemMin = devMatch ? Math.round(getDeviceRemainingSec(devMatch) / 60) : 0;
+  const curInfoEl = document.getElementById("resReqCurrentRemInfo");
+  const modeWrap = document.getElementById("resReqModeWrap");
+  if (curInfoEl) {
+    curInfoEl.textContent = "⏱️ Thời gian hiện còn trên máy: " + curRemMin + " phút";
+  }
+  if (modeWrap) {
+    modeWrap.classList.toggle("hidden", curRemMin <= 0);
+  }
+  resolveReqMode = "set";
+  const setBtn = document.getElementById("resReqModeSetBtn");
+  const addBtn = document.getElementById("resReqModeAddBtn");
+  if (setBtn) setBtn.className = "btn sm primary";
+  if (addBtn) addBtn.className = "btn sm ghost";
 
   document.getElementById("resReqApproveBox").classList.toggle("hidden", act !== "approve");
   document.getElementById("resReqRejectChips").classList.toggle("hidden", act !== "reject");
@@ -1004,14 +1520,21 @@ function updateResolveReqPreview() {
     ch.classList.toggle("active", val === mins);
   });
 
+  const devMatch = activeResolveReq ? userDevices.find(d => d.deviceId === activeResolveReq.deviceId) : getActiveDevice();
+  const curRemMin = devMatch ? Math.round(getDeviceRemainingSec(devMatch) / 60) : 0;
+  const safeMins = Math.max(5, Math.min(180, mins));
+  const afterMin = resolveReqMode === "set" ? safeMins : (curRemMin + safeMins);
+
   box.className = "req-summary-box";
   if (mins < 5 || mins > 180) {
     box.textContent = "⚠️ Vui lòng nhập số phút từ 5 đến 180 phút.";
+  } else if (curRemMin > 0 && resolveReqMode === "add") {
+    box.textContent = "👉 Xác nhận: Cộng thêm +" + mins + "p vào " + curRemMin + "p đang có → Tổng thời gian còn lại của " + childLabel + " sẽ là " + afterMin + " phút.";
   } else {
-    box.textContent = "👉 Xác nhận: Mở khóa máy của " + childLabel + " và cộng đúng +" + mins + " phút sử dụng.";
+    box.textContent = "👉 Xác nhận: Mở khóa máy " + childLabel + " — Thời gian còn lại sẽ là đúng " + mins + " phút (hết giờ tự động khóa).";
   }
   btn.className = "btn ok";
-  btn.textContent = "✅ Xác nhận duyệt (+" + Math.max(5, Math.min(180, mins)) + " phút)";
+  btn.textContent = "✅ Xác nhận (" + (curRemMin > 0 && resolveReqMode === "add" ? ("tổng " + afterMin + "p") : ("còn " + safeMins + "p")) + ")";
 }
 
 async function confirmResolveRequest() {
@@ -1031,18 +1554,19 @@ async function confirmResolveRequest() {
   const btn = document.getElementById("resReqSubmitBtn");
   if (btn) btn.disabled = true;
   try {
-    const ok = await resolveRequest(reqId, act, mins, note, childLabel);
+    const ok = await resolveRequest(reqId, act, mins, note, childLabel, resolveReqMode);
     if (ok) closeResolveReqModal();
   } finally {
     if (btn) btn.disabled = false;
   }
 }
 
-async function resolveRequest(requestId, action, grantedMinutes, parentNote, childLabel) {
+async function resolveRequest(requestId, action, grantedMinutes, parentNote, childLabel, mode) {
   hap(20);
+  const reqMode = mode === "add" ? "add" : "set";
   const { data } = await apiFetch("/api/requests/resolve", {
     method: "POST",
-    body: { requestId, action, grantedMinutes, parentNote: parentNote || "" }
+    body: { requestId, action, grantedMinutes, mode: reqMode, parentNote: parentNote || "" }
   });
   if (!data || !data.ok) {
     showToast("⚠️ " + (data && data.error ? data.error : "Lỗi xử lý yêu cầu"));
@@ -1050,11 +1574,12 @@ async function resolveRequest(requestId, action, grantedMinutes, parentNote, chi
     return false;
   }
   const who = childLabel || "con";
+  const finalMin = typeof data.remainingSec === "number" ? Math.round(data.remainingSec / 60) : data.grantedMinutes;
   showToast(data.status === "approved"
-    ? ("✅ Đã mở khóa & cộng đúng +" + data.grantedMinutes + " phút cho " + who + "!")
+    ? ("✅ Đã mở khóa cho " + who + " — Hiện còn đúng " + finalMin + " phút!")
     : ("❌ Đã từ chối yêu cầu của " + who));
   await refreshRequests();
-  pollLoop();
+  await pollLoop();
   return true;
 }
 
@@ -1768,4 +2293,5 @@ async function init() {
 })();
 
 init();
-setInterval(pollLoop, 6000);
+setInterval(pollLoop, 4000);
+setInterval(tickRequestCountdowns, 1000);

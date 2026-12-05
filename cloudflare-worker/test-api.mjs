@@ -61,7 +61,9 @@ async function runTests() {
     const home = await req("/");
     assert.equal(home.status, 200);
     assert.ok(home.body.includes("Dùng thử miễn phí 7 ngày"));
-    assert.ok(home.body.includes("Yêu Cầu Xin Phép Từ Con"));
+    assert.ok(home.body.includes("Yêu Cầu Xin Thêm Giờ Chờ Duyệt"));
+    assert.ok(home.body.includes("Con Đang Xem / Chơi Gì Lúc Này"));
+    assert.ok(home.body.includes("reqInboxModal"));
 
     const mf = await req("/manifest.json");
     assert.equal(mf.status, 200);
@@ -240,25 +242,37 @@ async function runTests() {
     assert.equal(usageRes.body.apps[0].minutes, 20);
     console.log("[PASS] 7. Device Sync, UsageStats Storage & Command Delivery");
 
-    // 8. Child Access Request -> Parent Approval -> Command Delivered on Next Sync
-    const childReq = await req("/api/device/request-access", {
-      method: "POST",
-      body: {
-        deviceId: "phone_test01",
-        deviceToken: devToken,
-        requestType: "more_time",
-        requestedMinutes: 15,
-        reason: "Con làm nốt bài Duolingo ạ"
+    // 8. Child Access Request Anti-Spam (50 taps -> 1 row) -> Parent Approval -> Delivered Once
+    let reqId = 0;
+    for (let i = 1; i <= 50; i++) {
+      const childReq = await req("/api/device/request-access", {
+        method: "POST",
+        body: {
+          deviceId: "phone_test01",
+          deviceToken: devToken,
+          requestType: "more_time",
+          requestedMinutes: 15,
+          reason: "Con làm nốt bài Duolingo ạ #" + i
+        }
+      });
+      assert.equal(childReq.status, 200);
+      if (i === 1) {
+        assert.equal(childReq.body.deduplicated, false);
+        reqId = childReq.body.requestId;
+      } else {
+        assert.equal(childReq.body.deduplicated, true);
+        assert.equal(childReq.body.requestId, reqId);
       }
-    });
-    assert.equal(childReq.status, 200);
-    const reqId = childReq.body.requestId;
+    }
 
     const listReq = await req("/api/requests", { token: parentToken });
     assert.equal(listReq.status, 200);
-    assert.equal(listReq.body.requests[0].status, "pending");
-    assert.equal(listReq.body.requests[0].requestedMinutes, 15);
-    assert.ok("childName" in listReq.body.requests[0]);
+    const pendingList8 = listReq.body.requests.filter(r => r.status === "pending");
+    assert.equal(pendingList8.length, 1);
+    assert.equal(pendingList8[0].attemptCount, 50);
+    assert.equal(pendingList8[0].requestedMinutes, 15);
+    assert.ok(pendingList8[0].expiresAt > Date.now());
+    assert.ok("childName" in pendingList8[0]);
 
     const resolveRes = await req("/api/requests/resolve", {
       method: "POST",
@@ -458,7 +472,150 @@ async function runTests() {
     assert.equal(meAfterAdm.body.user.avatar, "👨");
     console.log("[PASS] 11. Parent, Child & Admin Profile Management");
 
-    console.log("\nALL 11 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+    // 12. Pending Requests 15-min Auto-Expiry & Bulk Clear
+    const expReqRes = await req("/api/device/request-access", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        requestType: "more_time",
+        requestedMinutes: 15,
+        reason: "Yêu cầu cũ quá 15 phút"
+      }
+    });
+    assert.equal(expReqRes.status, 200);
+    const expiredId = expReqRes.body.requestId;
+    const oldCreatedAt = Date.now() - 16 * 60 * 1000;
+    execFileSync("wrangler", [
+      "d1", "execute", "tqd_parental_db", "--local",
+      `--command=UPDATE access_requests SET created_at = ${oldCreatedAt} WHERE id = ${expiredId};`
+    ], { cwd: __dirname, stdio: "inherit" });
+
+    const listAfterTtl = await req("/api/requests", { token: parentToken });
+    assert.equal(listAfterTtl.status, 200);
+    assert.equal(listAfterTtl.body.requests.filter(r => r.status === "pending").length, 0);
+
+    const resolveExpired = await req("/api/requests/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { requestId: expiredId, action: "approve", grantedMinutes: 15 }
+    });
+    assert.equal(resolveExpired.status, 404);
+
+    const clearReqRes = await req("/api/device/request-access", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        requestType: "more_time",
+        requestedMinutes: 15,
+        reason: "Xin để dọn hàng loạt"
+      }
+    });
+    assert.equal(clearReqRes.status, 200);
+    const clearAllRes = await req("/api/requests/clear-pending", {
+      method: "POST",
+      token: parentToken,
+      body: {}
+    });
+    assert.equal(clearAllRes.status, 200);
+    assert.equal(clearAllRes.body.clearedCount, 1);
+
+    const listAfterClear = await req("/api/requests", { token: parentToken });
+    assert.equal(listAfterClear.body.requests.filter(r => r.status === "pending").length, 0);
+    console.log("[PASS] 12. 15-Minute Auto-Expiry Purge & Bulk Clear Pending");
+
+    // 13. Exact Remaining Time Control, Race-Condition Guard, Set vs Add Mode & Live Activity Timeline
+    // Flush previous pending commands on phone_test01 first
+    await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken }
+    });
+
+    const set15Res = await req("/api/devices/command", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", commandType: "set_remaining_time", payload: { minutes: 15 } }
+    });
+    assert.equal(set15Res.status, 200);
+    assert.equal(set15Res.body.remainingSec, 900);
+    assert.equal(set15Res.body.isLocked, false);
+
+    // Simulate in-flight Android sync carrying stale 4500s BEFORE consuming set_remaining_time
+    const raceSync = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, remainingSec: 4500 }
+    });
+    assert.equal(raceSync.status, 200);
+    const setCmd = raceSync.body.commands.find(c => c.commandType === "set_remaining_time");
+    assert.ok(setCmd);
+    assert.equal(setCmd.payload.minutes, 15);
+
+    const meRace = await req("/api/me", { token: parentToken });
+    const devRace = meRace.body.devices.find(d => d.deviceId === "phone_test01");
+    assert.equal(devRace.runtime.remainingSec, 900);
+
+    // Next sync reports live YouTube activity + timeline + applied remainingSec
+    const nowTs = Date.now();
+    const liveSync = await req("/api/device/sync", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        remainingSec: 840,
+        usedActiveMin: 1,
+        screenOn: true,
+        currentApp: "com.google.android.youtube",
+        currentAppLabel: "YouTube",
+        currentAppCategory: "video",
+        currentAppSessionSec: 420,
+        recentActivity: [
+          { pkg: "com.google.android.youtube", label: "YouTube", category: "video", startedAt: nowTs - 420000, durationSec: 420 },
+          { pkg: "com.dts.freefireth", label: "Free Fire", category: "game", startedAt: nowTs - 1200000, durationSec: 600 }
+        ]
+      }
+    });
+    assert.equal(liveSync.status, 200);
+
+    const meLive = await req("/api/me", { token: parentToken });
+    const devLive = meLive.body.devices.find(d => d.deviceId === "phone_test01");
+    assert.equal(devLive.runtime.remainingSec, 840);
+    assert.equal(devLive.runtime.screenOn, true);
+    assert.equal(devLive.runtime.currentAppLabel, "YouTube");
+    assert.equal(devLive.runtime.currentAppCategory, "video");
+    assert.equal(devLive.runtime.recentActivity.length, 2);
+
+    // Setting 0 minutes immediately locks device server-side
+    const set0Res = await req("/api/devices/command", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", commandType: "set_remaining_time", payload: { minutes: 0 } }
+    });
+    assert.equal(set0Res.status, 200);
+    assert.equal(set0Res.body.remainingSec, 0);
+    assert.equal(set0Res.body.isLocked, true);
+
+    // Even if remaining was 60m (3600s), approving a +15m request with mode:"set" sets exact 900s (never 75m!)
+    await req("/api/devices/command", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", commandType: "set_remaining_time", payload: { minutes: 60 } }
+    });
+    const setModeReq = await req("/api/device/request-access", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, requestType: "more_time", requestedMinutes: 15, reason: "Xin +15p" }
+    });
+    const resolveSetMode = await req("/api/requests/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { requestId: setModeReq.body.requestId, action: "approve", grantedMinutes: 15, mode: "set" }
+    });
+    assert.equal(resolveSetMode.status, 200);
+    assert.equal(resolveSetMode.body.mode, "set");
+    assert.equal(resolveSetMode.body.remainingSec, 900);
+    console.log("[PASS] 13. Exact Remaining Time, Race-Condition Guard, Set Mode & Live Activity");
+
+    console.log("\nALL 13 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
   } catch (err) {
     console.error("TEST FAILED:", err);
     console.error("WRANGLER LOGS:\n" + logs);

@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS access_requests (
   status TEXT NOT NULL DEFAULT 'pending',
   granted_minutes INTEGER NOT NULL DEFAULT 0,
   parent_note TEXT NOT NULL DEFAULT '',
+  attempt_count INTEGER NOT NULL DEFAULT 1,
+  last_attempt_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   resolved_at INTEGER NOT NULL DEFAULT 0
 );

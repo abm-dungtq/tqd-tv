@@ -53,9 +53,13 @@ public final class ApiClient {
             boolean isLocked,
             String currentApp,
             String currentLabel,
+            String currentCategory,
+            int currentSessionSec,
+            boolean screenOn,
             int usedTodayMin,
             List<UsageTracker.AppItem> usageApps,
-            List<UsageTracker.AppItem> installedApps
+            List<UsageTracker.AppItem> installedApps,
+            List<UsageTracker.SessionItem> recentActivity
     ) {
         try {
             if (store.getDeviceToken().isEmpty()) {
@@ -68,6 +72,11 @@ public final class ApiClient {
             body.put("isLocked", isLocked);
             body.put("currentApp", currentApp != null ? currentApp : "");
             body.put("currentAppLabel", currentLabel != null ? currentLabel : "");
+            body.put("currentAppCategory", currentCategory != null ? currentCategory : "app");
+            body.put("currentAppSessionSec", Math.max(0, currentSessionSec));
+            body.put("screenOn", screenOn);
+            body.put("remainingSec", store.getRemainingSec());
+            body.put("usedActiveMin", store.getUsedActiveMin());
             body.put("usedTodayMin", usedTodayMin);
             body.put("bonusTodayMin", store.getBonusTodayMin());
             body.put("parentMode", store.isParentMode());
@@ -95,6 +104,20 @@ public final class ApiClient {
                 }
             }
             body.put("installedApps", instArr);
+
+            JSONArray recArr = new JSONArray();
+            if (recentActivity != null) {
+                for (UsageTracker.SessionItem s : recentActivity) {
+                    JSONObject o = new JSONObject();
+                    o.put("pkg", s.pkg);
+                    o.put("label", s.label);
+                    o.put("category", s.category);
+                    o.put("startedAt", s.startedAt);
+                    o.put("durationSec", s.durationSec);
+                    recArr.put(o);
+                }
+            }
+            body.put("recentActivity", recArr);
 
             return postJson("/api/device/sync", body, store.getDeviceToken());
         } catch (Throwable e) {

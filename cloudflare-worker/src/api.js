@@ -2,6 +2,7 @@
 
 const DAY_MS = 86400 * 1000;
 const TRIAL_DAYS = 7;
+const REQUEST_TTL_MS = 15 * 60 * 1000;
 
 const PLAN_META = {
   "30d": { days: 30, maxDevices: 5, label: "Gói 1 Tháng (30 ngày)" },
@@ -50,6 +51,30 @@ function jsonResp(obj, status = 200) {
       ...CORS_HEADERS
     }
   });
+}
+
+function sanitizeRecentActivity(arr) {
+  if (!Array.isArray(arr)) return [];
+  const allowedCats = new Set(["game", "video", "study", "social", "browser", "app"]);
+  const out = [];
+  for (const item of arr.slice(0, 25)) {
+    if (!item || typeof item !== "object") continue;
+    const pkg = String(item.pkg || "").trim().slice(0, 120);
+    if (!pkg) continue;
+    const label = String(item.label || pkg).trim().slice(0, 80);
+    const catRaw = String(item.category || "app").trim();
+    const category = allowedCats.has(catRaw) ? catRaw : "app";
+    const startedAt = Number(item.startedAt || 0) || 0;
+    const durationSec = Math.max(0, Math.min(86400, Math.round(Number(item.durationSec || 0))));
+    out.push({ pkg, label, category, startedAt, durationSec });
+  }
+  return out;
+}
+
+async function purgeExpiredPendingRequests(db, now = Date.now()) {
+  await db.prepare("DELETE FROM access_requests WHERE status = 'pending' AND created_at < ?1")
+    .bind(now - REQUEST_TTL_MS)
+    .run();
 }
 
 function toHex(uint8) {
@@ -398,6 +423,8 @@ async function ensureDb(db) {
       status TEXT NOT NULL DEFAULT 'pending',
       granted_minutes INTEGER NOT NULL DEFAULT 0,
       parent_note TEXT NOT NULL DEFAULT '',
+      attempt_count INTEGER NOT NULL DEFAULT 1,
+      last_attempt_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       resolved_at INTEGER NOT NULL DEFAULT 0
     )`),
@@ -451,7 +478,9 @@ async function ensureDb(db) {
     "ALTER TABLE devices ADD COLUMN daily_limit_min INTEGER NOT NULL DEFAULT 120",
     "ALTER TABLE devices ADD COLUMN used_today_min INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE devices ADD COLUMN policy_json TEXT NOT NULL DEFAULT '{}'",
-    "ALTER TABLE devices ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{}'"
+    "ALTER TABLE devices ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE access_requests ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE access_requests ADD COLUMN last_attempt_at INTEGER NOT NULL DEFAULT 0"
   ];
   for (const sql of migrations) {
     try { await db.prepare(sql).run(); } catch (_) {}
@@ -1196,13 +1225,41 @@ export default {
           if (!authRes.ok) return jsonResp({ ok: false, error: authRes.error }, authRes.status);
           const row = authRes.row;
 
+          const cmdRes = await db.prepare(
+            "SELECT id, command_type AS commandType, payload_json AS payloadJson, created_at AS createdAt FROM device_commands WHERE device_id = ?1 AND status = 'pending' ORDER BY id ASC LIMIT 20"
+          ).bind(deviceId).all();
+          const pendingCmds = cmdRes.results || [];
+          const hasPendingQuotaCmd = pendingCmds.some(c =>
+            c.commandType === "set_remaining_time" || c.commandType === "grant_time" || c.commandType === "reward_time"
+          );
+
           const battery = typeof body.batteryLevel === "number" ? Math.max(-1, Math.min(100, Math.round(body.batteryLevel))) : Number(row.battery_level ?? -1);
-          const isLocked = typeof body.isLocked === "boolean" ? (body.isLocked ? 1 : 0) : Number(row.is_locked || 0);
+          const isLocked = hasPendingQuotaCmd
+            ? Number(row.is_locked || 0)
+            : (typeof body.isLocked === "boolean" ? (body.isLocked ? 1 : 0) : Number(row.is_locked || 0));
           const usedTodayMin = typeof body.usedTodayMin === "number" ? Math.max(0, Math.round(body.usedTodayMin)) : Number(row.used_today_min || 0);
           const prevRuntime = safeJsonParse(row.runtime_json, {});
+
+          let nextRemainingSec;
+          if (hasPendingQuotaCmd && typeof prevRuntime.remainingSec === "number") {
+            nextRemainingSec = Math.max(0, Math.round(prevRuntime.remainingSec));
+          } else if (typeof body.remainingSec === "number") {
+            nextRemainingSec = Math.max(0, Math.min(86400, Math.round(body.remainingSec)));
+          } else if (typeof prevRuntime.remainingSec === "number") {
+            nextRemainingSec = Math.max(0, Math.round(prevRuntime.remainingSec));
+          } else {
+            nextRemainingSec = Math.max(0, (Number(row.daily_limit_min ?? 120) - usedTodayMin) * 60);
+          }
+
           const nextRuntime = {
-            currentApp: String(body.currentApp ?? prevRuntime.currentApp ?? ""),
-            currentAppLabel: String(body.currentAppLabel ?? prevRuntime.currentAppLabel ?? ""),
+            remainingSec: nextRemainingSec,
+            usedActiveMin: typeof body.usedActiveMin === "number" ? Math.max(0, Math.round(body.usedActiveMin)) : Number(prevRuntime.usedActiveMin || 0),
+            screenOn: typeof body.screenOn === "boolean" ? body.screenOn : (prevRuntime.screenOn !== undefined ? !!prevRuntime.screenOn : true),
+            currentApp: String(body.currentApp ?? prevRuntime.currentApp ?? "").slice(0, 140),
+            currentAppLabel: String(body.currentAppLabel ?? prevRuntime.currentAppLabel ?? "").slice(0, 80),
+            currentAppCategory: String(body.currentAppCategory ?? prevRuntime.currentAppCategory ?? "").slice(0, 30),
+            currentAppSessionSec: typeof body.currentAppSessionSec === "number" ? Math.max(0, Math.round(body.currentAppSessionSec)) : Number(prevRuntime.currentAppSessionSec || 0),
+            recentActivity: Array.isArray(body.recentActivity) ? sanitizeRecentActivity(body.recentActivity) : (prevRuntime.recentActivity || []),
             bonusTodayMin: typeof body.bonusTodayMin === "number" ? body.bonusTodayMin : Number(prevRuntime.bonusTodayMin || 0),
             parentMode: typeof body.parentMode === "boolean" ? body.parentMode : !!prevRuntime.parentMode,
             installedApps: Array.isArray(body.installedApps) ? body.installedApps.slice(0, 80) : (prevRuntime.installedApps || []),
@@ -1232,16 +1289,14 @@ export default {
             if (stmts.length > 0) await db.batch(stmts);
           }
 
-          const cmdRes = await db.prepare(
-            "SELECT id, command_type AS commandType, payload_json AS payloadJson, created_at AS createdAt FROM device_commands WHERE device_id = ?1 AND status = 'pending' ORDER BY id ASC LIMIT 20"
-          ).bind(deviceId).all();
-          const pendingCmds = cmdRes.results || [];
           if (pendingCmds.length > 0) {
             const markStmts = pendingCmds.map(c =>
               db.prepare("UPDATE device_commands SET status = 'delivered', delivered_at = ?1 WHERE id = ?2").bind(now, c.id)
             );
             await db.batch(markStmts);
           }
+
+          await purgeExpiredPendingRequests(db, now);
 
           let ownerName = "";
           let ownerAvatar = "";
@@ -1310,15 +1365,55 @@ export default {
           const requestedMinutes = Math.min(180, Math.max(5, parseInt(body.requestedMinutes || "15", 10) || 15));
           const reason = String(body.reason || "Xin bố mẹ cho thêm thời gian").trim().slice(0, 200);
 
-          const ins = await db.prepare(
-            `INSERT INTO access_requests (device_id, owner_user_id, request_type, package_name, app_label, requested_minutes, reason, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)`
-          ).bind(deviceId, dev.owner_user_id, requestType, packageName, appLabel, requestedMinutes, reason, now).run();
+          await purgeExpiredPendingRequests(db, now);
+
+          const existing = await db.prepare(
+            "SELECT * FROM access_requests WHERE device_id = ?1 AND status = 'pending' ORDER BY id DESC LIMIT 1"
+          ).bind(deviceId).first();
 
           const ownerRow = await db.prepare("SELECT telegram_bot_token, telegram_chat_id FROM users WHERE id = ?1").bind(dev.owner_user_id).first();
+          const devTitle = dev.child_name ? `${dev.child_name} (${dev.device_name})` : dev.device_name;
           let telegramSent = false;
+
+          if (existing) {
+            const nextAttempts = Number(existing.attempt_count || 1) + 1;
+            const lastNotifiedAt = Number(existing.last_attempt_at || existing.created_at || 0);
+            await db.prepare(
+              `UPDATE access_requests
+               SET request_type = ?1, package_name = ?2, app_label = ?3, requested_minutes = ?4,
+                   reason = ?5, attempt_count = ?6, last_attempt_at = ?7
+               WHERE id = ?8`
+            ).bind(requestType, packageName, appLabel, requestedMinutes, reason, nextAttempts, now, existing.id).run();
+
+            if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id && (now - lastNotifiedAt >= 180000)) {
+              const msg = [
+                `🔔 <b>${devTitle} vẫn đang chờ duyệt (bấm ${nextAttempts} lần)</b>`,
+                `• Yêu cầu: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
+                appLabel ? `• Ứng dụng: ${appLabel}` : "",
+                `• Lý do: ${reason}`,
+                `👉 Mở <a href="https://tv.tqd.me">tv.tqd.me</a> để Duyệt hoặc Từ chối.`
+              ].filter(Boolean).join("\n");
+              const tg = await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, msg);
+              telegramSent = tg.ok;
+            }
+
+            return jsonResp({
+              ok: true,
+              requestId: existing.id,
+              deduplicated: true,
+              attemptCount: nextAttempts,
+              expiresAt: Number(existing.created_at) + REQUEST_TTL_MS,
+              status: "pending",
+              telegramSent
+            });
+          }
+
+          const ins = await db.prepare(
+            `INSERT INTO access_requests (device_id, owner_user_id, request_type, package_name, app_label, requested_minutes, reason, status, attempt_count, last_attempt_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 1, ?8, ?8)`
+          ).bind(deviceId, dev.owner_user_id, requestType, packageName, appLabel, requestedMinutes, reason, now).run();
+
           if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
-            const devTitle = dev.child_name ? `${dev.child_name} (${dev.device_name})` : dev.device_name;
             const msg = [
               `🔔 <b>Yêu cầu mới từ ${devTitle}</b>`,
               `• Loại: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
@@ -1333,21 +1428,26 @@ export default {
           return jsonResp({
             ok: true,
             requestId: ins.meta.last_row_id,
+            deduplicated: false,
+            attemptCount: 1,
+            expiresAt: now + REQUEST_TTL_MS,
             status: "pending",
             telegramSent
           });
         }
 
-        // 16. GET /api/requests & POST /api/requests/resolve
+        // 16. GET /api/requests, POST /api/requests/clear-pending & POST /api/requests/resolve
         if (path === "/api/requests" && request.method === "GET") {
           const sess = await getAuthenticatedSession(request, db);
           if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          await purgeExpiredPendingRequests(db, now);
           const { results } = await db.prepare(
             `SELECT r.id, r.device_id AS deviceId, d.device_name AS deviceName, d.device_type AS deviceType,
                     d.child_name AS childName, d.child_avatar AS childAvatar,
                     r.request_type AS requestType, r.package_name AS packageName, r.app_label AS appLabel,
                     r.requested_minutes AS requestedMinutes, r.reason, r.status,
                     r.granted_minutes AS grantedMinutes, r.parent_note AS parentNote,
+                    r.attempt_count AS attemptCount, r.last_attempt_at AS lastAttemptAt,
                     r.created_at AS createdAt, r.resolved_at AS resolvedAt
              FROM access_requests r
              LEFT JOIN devices d ON r.device_id = d.device_id
@@ -1355,7 +1455,32 @@ export default {
              ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC
              LIMIT 30`
           ).bind(sess.row.id).all();
-          return jsonResp({ ok: true, requests: results || [] });
+          const mapped = (results || []).map(r => ({
+            ...r,
+            attemptCount: Number(r.attemptCount || 1),
+            expiresAt: r.status === "pending" ? (Number(r.createdAt || 0) + REQUEST_TTL_MS) : 0
+          }));
+          return jsonResp({ ok: true, requests: mapped });
+        }
+
+        if (path === "/api/requests/clear-pending" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          await purgeExpiredPendingRequests(db, now);
+          const pendingRes = await db.prepare(
+            "SELECT DISTINCT device_id AS deviceId FROM access_requests WHERE owner_user_id = ?1 AND status = 'pending'"
+          ).bind(sess.row.id).all();
+          const upd = await db.prepare(
+            "UPDATE access_requests SET status = 'rejected', parent_note = 'Đã đóng nhanh tất cả yêu cầu', resolved_at = ?1 WHERE owner_user_id = ?2 AND status = 'pending'"
+          ).bind(now, sess.row.id).run();
+          const clearedCount = (upd.meta && Number(upd.meta.changes || 0)) || 0;
+          for (const rowDev of (pendingRes.results || [])) {
+            await enqueueCommand(db, rowDev.deviceId, "message", {
+              rejected: true,
+              message: "Bố mẹ chưa mở thêm giờ lúc này nhé!"
+            });
+          }
+          return jsonResp({ ok: true, clearedCount });
         }
 
         if (path === "/api/requests/resolve" && request.method === "POST") {
@@ -1366,13 +1491,18 @@ export default {
             return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn dùng thử 7 ngày. Vui lòng nhập Key kích hoạt để duyệt yêu cầu!" }, 402);
           }
 
+          await purgeExpiredPendingRequests(db, now);
+
           const body = await request.json();
           const reqId = parseInt(body.requestId || "0", 10);
           const action = body.action === "reject" ? "rejected" : "approved";
+          const mode = body.mode === "set" ? "set" : "add";
           const parentNote = String(body.parentNote || "").trim().slice(0, 200);
 
           const reqRow = await db.prepare("SELECT * FROM access_requests WHERE id = ?1 AND owner_user_id = ?2").bind(reqId, sess.row.id).first();
-          if (!reqRow) return jsonResp({ ok: false, error: "request_not_found" }, 404);
+          if (!reqRow) {
+            return jsonResp({ ok: false, error: "Yêu cầu không tồn tại hoặc đã hết hạn quá 15 phút và tự động ẩn!" }, 404);
+          }
           if (reqRow.status !== "pending") {
             return jsonResp({ ok: false, error: "Yêu cầu này đã được xử lý trước đó!" }, 409);
           }
@@ -1394,21 +1524,34 @@ export default {
             return jsonResp({ ok: false, error: "Yêu cầu này đã được xử lý trước đó!" }, 409);
           }
 
+          let nextRemainingSec = null;
           if (action === "approved") {
+            const devRow = await db.prepare("SELECT runtime_json FROM devices WHERE device_id = ?1").bind(reqRow.device_id).first();
+            const rt = safeJsonParse(devRow && devRow.runtime_json, {});
+            const curRem = typeof rt.remainingSec === "number" ? Math.max(0, rt.remainingSec) : 0;
+
             if (grantedMinutes > 0) {
+              nextRemainingSec = mode === "set" ? (grantedMinutes * 60) : (curRem + grantedMinutes * 60);
+              rt.remainingSec = nextRemainingSec;
               await enqueueCommand(db, reqRow.device_id, "grant_time", {
                 minutes: grantedMinutes,
+                mode,
                 requestId: reqId,
                 packageName: reqRow.package_name || "",
-                message: parentNote || `Bố mẹ đã duyệt thêm ${grantedMinutes} phút!`
+                message: parentNote || (mode === "set"
+                  ? `Bố mẹ đã đặt lại thời gian sử dụng: ${grantedMinutes} phút!`
+                  : `Bố mẹ đã duyệt thêm ${grantedMinutes} phút!`)
               });
             } else {
+              nextRemainingSec = curRem;
               await enqueueCommand(db, reqRow.device_id, "unlock", {
                 requestId: reqId,
                 message: parentNote || "Bố mẹ đã mở khóa máy!"
               });
             }
-            await db.prepare("UPDATE devices SET is_locked = 0 WHERE device_id = ?1").bind(reqRow.device_id).run();
+            await db.prepare(
+              "UPDATE devices SET is_locked = 0, runtime_json = ?1 WHERE device_id = ?2"
+            ).bind(JSON.stringify(rt), reqRow.device_id).run();
           } else {
             await enqueueCommand(db, reqRow.device_id, "message", {
               requestId: reqId,
@@ -1417,7 +1560,7 @@ export default {
             });
           }
 
-          return jsonResp({ ok: true, status: action, grantedMinutes });
+          return jsonResp({ ok: true, status: action, grantedMinutes, mode, remainingSec: nextRemainingSec });
         }
 
         // 17. POST /api/devices/command (Parent remote command queued for device)
@@ -1432,22 +1575,56 @@ export default {
           const body = await request.json();
           const deviceId = String(body.deviceId || "").trim();
           const commandType = String(body.commandType || "").trim();
-          const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
+          const rawPayload = body.payload && typeof body.payload === "object" ? body.payload : {};
 
           const devRow = await db.prepare("SELECT * FROM devices WHERE device_id = ?1 AND owner_user_id = ?2").bind(deviceId, sess.row.id).first();
           if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
 
-          const allowed = ["lock", "unlock", "grant_time", "message", "timer", "update_pin", "enter_kids_mode", "enter_parent_mode"];
+          const allowed = ["lock", "unlock", "grant_time", "set_remaining_time", "message", "timer", "update_pin", "enter_kids_mode", "enter_parent_mode"];
           if (!allowed.includes(commandType)) {
             return jsonResp({ ok: false, error: "invalid_command_type" }, 400);
           }
-          const cmdId = await enqueueCommand(db, deviceId, commandType, payload);
-          if (commandType === "lock") {
+
+          let payloadToQueue = rawPayload;
+          const rt = safeJsonParse(devRow.runtime_json, {});
+          const curRem = typeof rt.remainingSec === "number" ? Math.max(0, rt.remainingSec) : 0;
+          let updatedLock = Number(devRow.is_locked || 0);
+          let updatedRemainingSec = curRem;
+
+          if (commandType === "set_remaining_time") {
+            const mins = Math.max(0, Math.min(720, parseInt(String(rawPayload.minutes ?? "0"), 10) || 0));
+            updatedRemainingSec = mins * 60;
+            rt.remainingSec = updatedRemainingSec;
+            updatedLock = mins === 0 ? 1 : 0;
+            payloadToQueue = {
+              minutes: mins,
+              message: String(rawPayload.message || "").trim().slice(0, 160)
+            };
+            await db.prepare("UPDATE devices SET is_locked = ?1, runtime_json = ?2 WHERE device_id = ?3")
+              .bind(updatedLock, JSON.stringify(rt), deviceId).run();
+          } else if (commandType === "grant_time") {
+            const mins = Math.max(5, Math.min(360, parseInt(String(rawPayload.minutes ?? "15"), 10) || 15));
+            const mode = rawPayload.mode === "set" ? "set" : "add";
+            updatedRemainingSec = mode === "set" ? (mins * 60) : (curRem + mins * 60);
+            rt.remainingSec = updatedRemainingSec;
+            updatedLock = 0;
+            payloadToQueue = {
+              minutes: mins,
+              mode,
+              message: String(rawPayload.message || "").trim().slice(0, 160)
+            };
+            await db.prepare("UPDATE devices SET is_locked = 0, runtime_json = ?1 WHERE device_id = ?2")
+              .bind(JSON.stringify(rt), deviceId).run();
+          } else if (commandType === "lock") {
+            updatedLock = 1;
             await db.prepare("UPDATE devices SET is_locked = 1 WHERE device_id = ?1").bind(deviceId).run();
-          } else if (commandType === "unlock" || commandType === "grant_time") {
+          } else if (commandType === "unlock") {
+            updatedLock = 0;
             await db.prepare("UPDATE devices SET is_locked = 0 WHERE device_id = ?1").bind(deviceId).run();
           }
-          return jsonResp({ ok: true, commandId: cmdId });
+
+          const cmdId = await enqueueCommand(db, deviceId, commandType, payloadToQueue);
+          return jsonResp({ ok: true, commandId: cmdId, remainingSec: updatedRemainingSec, isLocked: updatedLock === 1 });
         }
 
         // 18. POST /api/devices/policy

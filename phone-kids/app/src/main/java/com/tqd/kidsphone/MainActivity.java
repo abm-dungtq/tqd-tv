@@ -16,6 +16,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CountDownTimer;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -62,6 +64,14 @@ public final class MainActivity extends Activity {
     private LinearLayout rewardsCard;
     private TextView rewardsTextView;
     private LinearLayout appsContainer;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable secondTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateTimeSummaryView();
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
 
     private final BroadcastReceiver uiReceiver = new BroadcastReceiver() {
         @Override
@@ -152,10 +162,13 @@ public final class MainActivity extends Activity {
         syncIntent.setAction(KidsGuardService.ACTION_SYNC_NOW);
         startGuardServiceWithIntent(syncIntent);
         refreshUi();
+        uiHandler.removeCallbacks(secondTicker);
+        uiHandler.postDelayed(secondTicker, 1000L);
     }
 
     @Override
     protected void onPause() {
+        uiHandler.removeCallbacks(secondTicker);
         try { unregisterReceiver(uiReceiver); } catch (Throwable ignored) {}
         super.onPause();
     }
@@ -384,11 +397,7 @@ public final class MainActivity extends Activity {
             pairBannerView.setVisibility(View.GONE);
         }
 
-        int totalLimit = store.getDailyLimitMin() + store.getBonusTodayMin();
-        int used = store.getUsedTodayMin();
-        int rem = Math.max(0, totalLimit - used);
-        timeSummaryView.setText("⏱️ Đã dùng: " + used + " / " + totalLimit + " phút  •  Còn lại: " + rem + " phút");
-        timeProgress.setProgress(Math.min(100, (used * 100) / Math.max(1, totalLimit)));
+        updateTimeSummaryView();
 
         askTimeBtn.setVisibility(store.isToolEnabled("askTime", true) ? View.VISIBLE : View.GONE);
 
@@ -647,9 +656,26 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void updateTimeSummaryView() {
+        if (store == null || timeSummaryView == null || timeProgress == null) return;
+        int remSec = store.getRemainingSec();
+        int remMin = remSec / 60;
+        int remS = remSec % 60;
+        int usedMin = store.getUsedActiveMin();
+        int denomMin = Math.max(1, Math.max(store.getDailyLimitMin(), usedMin + remMin));
+        timeSummaryView.setText(String.format(java.util.Locale.US,
+                "⏱️ Còn lại: %dp %02ds  •  Đã dùng: %d phút", remMin, remS, usedMin));
+        timeProgress.setProgress(Math.min(100, (remSec * 100) / (denomMin * 60)));
+    }
+
     private void openQuickRequestDialog() {
         if (!store.isPaired()) {
             Toast.makeText(this, "Máy chưa ghép nối trên tv.tqd.me (mã: " + store.getPairingCode() + ")", Toast.LENGTH_LONG).show();
+            return;
+        }
+        long waitSec = 60L - (System.currentTimeMillis() - store.getLastRequestSentMs()) / 1000L;
+        if (waitSec > 0 && waitSec <= 60) {
+            Toast.makeText(this, "⏳ Vừa gửi yêu cầu rồi! Chờ bố mẹ duyệt (thử lại sau " + waitSec + " giây).", Toast.LENGTH_LONG).show();
             return;
         }
         String[] opts = {"📖 Xin +15 phút học bài", "🎮 Xin +15 phút giải trí", "⏱️ Xin +30 phút cuối tuần"};
@@ -659,6 +685,9 @@ public final class MainActivity extends Activity {
                 .setItems(opts, (d, which) -> new Thread(() -> {
                     org.json.JSONObject r = ApiClient.requestAccess(
                             store, "more_time", "", "", mins[which], opts[which]);
+                    if (r != null && r.optBoolean("ok", false)) {
+                        store.setLastRequestSentMs(System.currentTimeMillis());
+                    }
                     runOnUiThread(() -> Toast.makeText(
                             this,
                             (r != null && r.optBoolean("ok", false))

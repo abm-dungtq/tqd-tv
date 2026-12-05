@@ -1,5 +1,6 @@
 package com.tqd.kidsphone;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -15,6 +16,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -40,6 +42,8 @@ public final class KidsGuardService extends Service {
 
     private DeviceStore store;
     private LockOverlayManager overlay;
+    private PowerManager powerManager;
+    private KeyguardManager keyguardManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService netExecutor = Executors.newSingleThreadExecutor();
 
@@ -51,6 +55,11 @@ public final class KidsGuardService extends Service {
     private volatile long lastTickMs = 0L;
     private volatile long lastEyeCareBannerMs = 0L;
     private volatile long lastReportedReqId = 0L;
+    private volatile long secondAccMs = 0L;
+    private volatile String activeSessionPkg = "";
+    private volatile long activeSessionStartMs = 0L;
+    private volatile long lastAppSwitchSyncMs = 0L;
+    private volatile long lastNotifUpdateMs = 0L;
 
     private final Runnable tickTask = new Runnable() {
         @Override
@@ -58,7 +67,7 @@ public final class KidsGuardService extends Service {
             if (!running) return;
             evaluateState();
             long now = System.currentTimeMillis();
-            if (now - lastSyncCallMs >= 8000L) {
+            if (now - lastSyncCallMs >= 5000L) {
                 lastSyncCallMs = now;
                 triggerSyncAsync();
             }
@@ -70,6 +79,8 @@ public final class KidsGuardService extends Service {
     public void onCreate() {
         super.onCreate();
         store = new DeviceStore(this);
+        powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        keyguardManager = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         overlay = new LockOverlayManager(this, store, new LockOverlayManager.Listener() {
             @Override
             public void onPinUnlocked() {
@@ -209,11 +220,10 @@ public final class KidsGuardService extends Service {
             text = "Chạm vào đây để bật lại Màn hình Trẻ em";
         } else {
             title = "🛡️ TQD KidGuard — Màn hình Trẻ em";
-            int limit = store.getDailyLimitMin() + store.getBonusTodayMin();
-            int used = store.getUsedTodayMin();
-            int rem = Math.max(0, limit - used);
+            int remSec = store.getRemainingSec();
+            String remLabel = remSec >= 60 ? ((remSec / 60) + " phút") : (remSec + " giây");
             text = store.isPaired()
-                    ? ("Còn lại " + rem + "/" + limit + " phút hôm nay • " + store.getOwnerName())
+                    ? ("Còn lại " + remLabel + " • " + store.getOwnerName())
                     : ("Chưa ghép nối • Mã của máy: " + store.getPairingCode());
         }
 
@@ -261,6 +271,19 @@ public final class KidsGuardService extends Service {
                 || "com.android.packageinstaller".equals(pkg);
     }
 
+    private boolean isScreenInteractiveUnlocked() {
+        boolean on = powerManager == null || powerManager.isInteractive();
+        boolean keyguard = keyguardManager != null && keyguardManager.isKeyguardLocked();
+        return on && !keyguard;
+    }
+
+    private static boolean isPhoneCallPkg(String pkg) {
+        return pkg != null && (pkg.contains("incallui")
+                || pkg.contains("telecom")
+                || pkg.contains("dialer")
+                || "com.android.phone".equals(pkg));
+    }
+
     private void evaluateState() {
         long now = System.currentTimeMillis();
         long delta = Math.max(0L, Math.min(5000L, now - lastTickMs));
@@ -274,10 +297,42 @@ public final class KidsGuardService extends Service {
             }
         }
 
-        // Only enforce when paired AND parent subscription is active AND not in Parent Mode
+        boolean screenOn = isScreenInteractiveUnlocked();
+        String fgPkg = UsageTracker.getForegroundPackage(this);
+        if (!screenOn) {
+            activeSessionPkg = "";
+            activeSessionStartMs = 0L;
+        } else if (!fgPkg.isEmpty() && !fgPkg.equals(activeSessionPkg) && !"com.android.systemui".equals(fgPkg)) {
+            activeSessionPkg = fgPkg;
+            activeSessionStartMs = now;
+            if (now - lastAppSwitchSyncMs >= 2000L && store.isPaired() && !store.isParentMode()) {
+                lastAppSwitchSyncMs = now;
+                triggerSyncAsync();
+            }
+        }
+
+        // Only enforce & count down when paired AND parent subscription is active AND not in Parent Mode
         if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) {
             overlay.hideLock();
             return;
+        }
+
+        if (screenOn && !store.isManualLocked() && !overlay.isLockVisible() && !isPhoneCallPkg(fgPkg)) {
+            secondAccMs += delta;
+            if (secondAccMs >= 1000L) {
+                int decSec = (int) (secondAccMs / 1000L);
+                secondAccMs %= 1000L;
+                int remBefore = store.getRemainingSec();
+                int remAfter = store.decrementRemainingSec(decSec);
+                store.incrementUsedActiveSec(decSec);
+                if ((remBefore / 60) != (remAfter / 60) || now - lastNotifUpdateMs >= 10000L) {
+                    lastNotifUpdateMs = now;
+                    updateNotification();
+                    notifyUiUpdated();
+                }
+            }
+        } else {
+            secondAccMs = 0L;
         }
 
         long cdEnd = store.getCountdownEndMs();
@@ -287,11 +342,10 @@ public final class KidsGuardService extends Service {
         }
 
         boolean tempUnlocked = now < store.getTempUnlockUntilMs();
-        String fgPkg = UsageTracker.getForegroundPackage(this);
         Set<String> safePkgs = UsageTracker.getAlwaysAllowedSystemPackages(this);
 
         // Eye-care 20-20-20 reminder while using allowed apps
-        if (!fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !overlay.isLockVisible() && store.isEyeCareEnabled()) {
+        if (screenOn && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg) && !overlay.isLockVisible() && store.isEyeCareEnabled()) {
             continuousActiveMs += delta;
             long eyeMs = store.getEyeCareIntervalMin() * 60000L;
             if (continuousActiveMs >= eyeMs && now - lastEyeCareBannerMs >= eyeMs) {
@@ -304,7 +358,7 @@ public final class KidsGuardService extends Service {
                         12000L
                 );
             }
-        } else if (fgPkg.equals(getPackageName()) || overlay.isLockVisible()) {
+        } else if (fgPkg.equals(getPackageName()) || overlay.isLockVisible() || !screenOn) {
             continuousActiveMs = 0L;
         }
 
@@ -332,9 +386,8 @@ public final class KidsGuardService extends Service {
             return;
         }
 
-        int totalAllowed = store.getDailyLimitMin() + store.getBonusTodayMin();
-        if (!tempUnlocked && store.getUsedTodayMin() >= totalAllowed) {
-            overlay.showLock("⏳ Đã hết " + totalAllowed + " phút hôm nay", "", "");
+        if (!tempUnlocked && store.getRemainingSec() <= 0) {
+            overlay.showLock("⏳ Đã hết thời gian sử dụng hôm nay", "", "");
             return;
         }
 
@@ -362,21 +415,32 @@ public final class KidsGuardService extends Service {
     private void triggerSyncAsync() {
         netExecutor.execute(() -> {
             if (!running) return;
-            String fgPkg = UsageTracker.getForegroundPackage(this);
-            String fgLabel = UsageTracker.getAppLabel(this, fgPkg);
+            boolean screenOn = isScreenInteractiveUnlocked();
+            String rawFg = UsageTracker.getForegroundPackage(this);
+            String curPkg = !rawFg.isEmpty() ? rawFg : activeSessionPkg;
+            String curLabel = UsageTracker.getAppLabel(this, curPkg);
+            String curCategory = UsageTracker.classifyCategory(this, curPkg);
+            int curSessionSec = (!curPkg.isEmpty() && curPkg.equals(activeSessionPkg) && activeSessionStartMs > 0L)
+                    ? (int) Math.max(0L, (System.currentTimeMillis() - activeSessionStartMs) / 1000L)
+                    : 0;
             UsageTracker.DailySummary summary = UsageTracker.collectDailyUsage(this);
             List<UsageTracker.AppItem> installed = UsageTracker.getInstalledLaunchableApps(this);
+            List<UsageTracker.SessionItem> recentSessions = UsageTracker.collectRecentSessions(this, 25);
             int battery = readBatteryPercent();
 
             JSONObject res = ApiClient.syncDevice(
                     store,
                     battery,
                     overlay.isLockVisible() || store.isManualLocked(),
-                    fgPkg,
-                    fgLabel,
+                    curPkg,
+                    curLabel,
+                    curCategory,
+                    curSessionSec,
+                    screenOn,
                     summary.totalMinutes,
                     summary.apps,
-                    installed
+                    installed,
+                    recentSessions
             );
             if (res == null || !res.optBoolean("ok", false)) return;
 
@@ -386,7 +450,10 @@ public final class KidsGuardService extends Service {
             store.setPaired(nowPaired);
             if (!wasPaired && nowPaired) {
                 store.setParentMode(false);
-                store.setTempUnlockUntilMs(System.currentTimeMillis() + 15 * 60000L);
+                store.setTempUnlockUntilMs(0L);
+                if (store.getRemainingSec() <= 0) {
+                    store.setRemainingSec(res.optInt("dailyLimitMin", 120) * 60);
+                }
             }
             store.setOwnerName(res.optString("ownerName", "Bố Mẹ"));
             store.setOwnerAvatar(res.optString("ownerAvatar", ""));
@@ -415,6 +482,9 @@ public final class KidsGuardService extends Service {
                     }
                     overlay.updateRequestStatusText();
                 }
+            } else if ("pending".equals(store.getLastRequestStatus())) {
+                store.setLastRequestState("", "");
+                overlay.updateRequestStatusText();
             }
 
             JSONArray cmds = res.optJSONArray("commands");
@@ -443,13 +513,21 @@ public final class KidsGuardService extends Service {
                 store.setManualLocked(true, p.optString("message", "Bố mẹ đã khóa máy từ xa"));
                 break;
 
-            case "unlock":
+            case "unlock": {
                 store.setManualLocked(false, "");
                 store.setCountdownEndMs(0L);
-                store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
-                overlay.hideLock();
-                overlay.showBanner("🔓 Bố mẹ đã mở khóa!", p.optString("message", "Con có thể sử dụng máy lại rồi."), "#166534", 5000L);
+                store.setTempUnlockUntilMs(0L);
+                if (store.getRemainingSec() <= 0 && p.optInt("minutes", 0) > 0) {
+                    store.setRemainingSec(p.optInt("minutes", 15) * 60);
+                }
+                final String msg = p.optString("message", "Con có thể sử dụng máy lại rồi.");
+                mainHandler.post(() -> {
+                    overlay.hideLock();
+                    evaluateState();
+                    overlay.showBanner("🔓 Bố mẹ đã mở khóa!", msg, "#166534", 5000L);
+                });
                 break;
+            }
 
             case "enter_kids_mode":
                 mainHandler.post(() -> {
@@ -465,23 +543,64 @@ public final class KidsGuardService extends Service {
                 });
                 break;
 
+            case "set_remaining_time": {
+                int mins = Math.max(0, Math.min(720, p.optInt("minutes", 0)));
+                store.setTempUnlockUntilMs(0L);
+                store.setCountdownEndMs(0L);
+                store.setManualLocked(mins == 0, mins == 0 ? p.optString("message", "Đã hết thời gian sử dụng") : "");
+                store.setRemainingSec(mins * 60);
+                final String msg = p.optString("message", "Bố mẹ đã đặt thời gian còn lại: " + mins + " phút.");
+                mainHandler.post(() -> {
+                    evaluateState();
+                    updateNotification();
+                    notifyUiUpdated();
+                    if (mins > 0) {
+                        overlay.hideLock();
+                        overlay.showBanner("⏱️ Đã chỉnh thời gian: " + mins + " phút", msg, "#1D4ED8", 5500L);
+                    }
+                });
+                break;
+            }
+
             case "grant_time": {
                 int mins = Math.max(5, p.optInt("minutes", 15));
-                store.addBonusTodayMin(mins);
+                String mode = p.optString("mode", "add");
+                store.setTempUnlockUntilMs(0L);
                 store.setManualLocked(false, "");
                 store.setCountdownEndMs(0L);
-                store.setTempUnlockUntilMs(System.currentTimeMillis() + mins * 60000L);
-                overlay.hideLock();
-                overlay.showBanner("🎁 Bố mẹ đã duyệt thêm +" + mins + " phút!", p.optString("message", "Sử dụng đúng giờ nhé con!"), "#15803D", 6000L);
+                if ("set".equals(mode)) {
+                    store.setRemainingSec(mins * 60);
+                } else {
+                    store.addRemainingSec(mins * 60);
+                }
+                final int remNowMin = Math.max(1, (store.getRemainingSec() + 59) / 60);
+                final String bannerTitle = "set".equals(mode)
+                        ? ("✅ Bố mẹ đã đặt còn " + mins + " phút!")
+                        : ("🎁 Bố mẹ đã duyệt thêm +" + mins + " phút!");
+                final String msg = p.optString("message", "Thời gian còn lại hiện là " + remNowMin + " phút.");
+                mainHandler.post(() -> {
+                    overlay.hideLock();
+                    evaluateState();
+                    updateNotification();
+                    notifyUiUpdated();
+                    overlay.showBanner(bannerTitle, msg, "#15803D", 6000L);
+                });
                 break;
             }
 
             case "reward_time": {
                 int mins = Math.max(5, p.optInt("minutes", 15));
-                store.addBonusTodayMin(mins);
+                store.setTempUnlockUntilMs(0L);
+                store.addRemainingSec(mins * 60);
                 store.setManualLocked(false, "");
-                overlay.hideLock();
-                overlay.showBanner("🏆 Thưởng hoàn thành nhiệm vụ!", p.optString("message", "Con được thưởng +" + mins + " phút!"), "#1D4ED8", 7000L);
+                final String msg = p.optString("message", "Con được thưởng +" + mins + " phút!");
+                mainHandler.post(() -> {
+                    overlay.hideLock();
+                    evaluateState();
+                    updateNotification();
+                    notifyUiUpdated();
+                    overlay.showBanner("🏆 Thưởng hoàn thành nhiệm vụ!", msg, "#1D4ED8", 7000L);
+                });
                 break;
             }
 

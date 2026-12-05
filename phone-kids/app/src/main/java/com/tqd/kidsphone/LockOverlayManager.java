@@ -410,6 +410,15 @@ public final class LockOverlayManager {
             }
             return;
         }
+        long waitSec = 60L - (System.currentTimeMillis() - store.getLastRequestSentMs()) / 1000L;
+        if (waitSec > 0 && waitSec <= 60) {
+            if (requestStatusView != null) {
+                requestStatusView.setVisibility(View.VISIBLE);
+                requestStatusView.setText("⏳ Đã gửi yêu cầu rồi, chờ bố mẹ duyệt (thử lại sau " + waitSec + "s)");
+                requestStatusView.setTextColor(Color.parseColor("#FDE68A"));
+            }
+            return;
+        }
         store.setLastRequestState("pending", "Đang gửi yêu cầu tới bố mẹ...");
         updateRequestStatusText();
         new Thread(() -> {
@@ -417,6 +426,7 @@ public final class LockOverlayManager {
                     store, reqType, activeBlockedPkg, activeBlockedLabel, mins, reason);
             mainHandler.post(() -> {
                 if (res != null && res.optBoolean("ok", false)) {
+                    store.setLastRequestSentMs(System.currentTimeMillis());
                     store.setLastRequestState("pending", "⏳ Đã gửi! Đang chờ bố mẹ duyệt trên tv.tqd.me...");
                 } else {
                     store.setLastRequestState("error", "⚠️ Không gửi được (kiểm tra mạng Wi-Fi/4G)");

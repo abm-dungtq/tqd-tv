@@ -29,7 +29,7 @@ const fullHtml = indexHtml
   .split("<!-- INLINE_STYLES -->").join(`<style>\n${stylesCss}\n</style>`)
   .split("<!-- INLINE_SCRIPT -->").join(`<script>\n${appJs}\n</script>`);
 
-for (const token of ["Dùng thử miễn phí 7 ngày", "Yêu Cầu Xin Phép Từ Con", "TQD KidGuard"]) {
+for (const token of ["Dùng thử miễn phí 7 ngày", "Yêu Cầu Xin Thêm Giờ Chờ Duyệt", "Con Đang Xem / Chơi Gì Lúc Này", "TQD KidGuard"]) {
   if (!fullHtml.includes(token)) {
     throw new Error(`UTF-8 check failed: missing '${token}'`);
   }
