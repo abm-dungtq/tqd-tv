@@ -2,12 +2,14 @@ package com.tqd.kidsphone;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -63,6 +65,10 @@ public final class MainActivity extends Activity {
     private Button btnOverlayPerm;
     private Button btnDefaultHomePerm;
     private Button btnInstallPerm;
+    private Button btnDeviceAdminPerm;
+    private Button btnAccessibilityPerm;
+    private TextView shieldSummaryView;
+    private Button btnShieldManage;
     private LinearLayout toolsCard;
     private LinearLayout toolsContainer;
     private LinearLayout rewardsCard;
@@ -80,6 +86,7 @@ public final class MainActivity extends Activity {
     private final BroadcastReceiver uiReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            syncLockTaskWithMode();
             refreshUi();
         }
     };
@@ -151,11 +158,51 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode, Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        guardMultiWindow(isInMultiWindowMode);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode);
+        guardMultiWindow(isInMultiWindowMode);
+    }
+
+    private void guardMultiWindow(boolean inMultiWindow) {
+        if (!inMultiWindow || store == null) return;
+        if (store.isPaired() && store.isSubscriptionActive() && !store.isParentMode()) {
+            Toast.makeText(this, "🛡️ Không hỗ trợ chia đôi màn hình trong Chế độ Trẻ em", Toast.LENGTH_SHORT).show();
+            try {
+                Intent relaunch = new Intent(this, MainActivity.class);
+                relaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(relaunch);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void syncLockTaskWithMode() {
+        if (store == null) return;
+        if (KidDeviceAdminReceiver.shouldEnforceLockTask(this, store)) {
+            KidDeviceAdminReceiver.startLockTaskIfPermitted(this, store);
+        } else {
+            KidDeviceAdminReceiver.stopLockTaskSafely(this);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (store.isParentMode() && getIntent() != null && getIntent().hasCategory(Intent.CATEGORY_HOME)) {
             if (handleLaunchIntent(getIntent())) return;
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode()) {
+            guardMultiWindow(true);
+        }
+        syncLockTaskWithMode();
         IntentFilter f = new IntentFilter(KidsGuardService.ACTION_UPDATE_UI);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(uiReceiver, f, Context.RECEIVER_NOT_EXPORTED);
@@ -279,6 +326,24 @@ public final class MainActivity extends Activity {
         quickRow.addView(syncBtn, sbLp);
 
         statusCard.addView(quickRow, qrLp);
+
+        LinearLayout shieldRow = new LinearLayout(this);
+        shieldRow.setOrientation(LinearLayout.HORIZONTAL);
+        shieldRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shLp.topMargin = dp(10);
+
+        shieldSummaryView = new TextView(this);
+        shieldSummaryView.setTextColor(Color.parseColor("#CBD5E1"));
+        shieldSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        shieldRow.addView(shieldSummaryView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnShieldManage = makeBtn("⚙️ Bảo trì", "#1E293B", v ->
+                runWithParentPinIfNeeded("🔐 Quản lý Bảo vệ & Bảo trì", this::openProtectionMaintenanceDialog));
+        shieldRow.addView(btnShieldManage);
+        statusCard.addView(shieldRow, shLp);
+
         root.addView(statusCard, scLp);
 
         // In-App OTA Update Card (shown whenever server advertises newer versionCode)
@@ -309,31 +374,20 @@ public final class MainActivity extends Activity {
         permHead.setTypeface(Typeface.DEFAULT_BOLD);
         permsCard.addView(permHead);
 
-        btnUsagePerm = makeBtn("1. Cấp quyền Thống kê sử dụng", "#B91C1C", v -> {
-            try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
-        });
+        btnUsagePerm = makeBtn("1. Cấp quyền Thống kê sử dụng", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để cấp quyền Thống kê", this::openUsageSettings));
         LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         upLp.topMargin = dp(8);
         permsCard.addView(btnUsagePerm, upLp);
 
-        btnOverlayPerm = makeBtn("2. Cấp quyền Hiển thị trên ứng dụng khác", "#B91C1C", v -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
-                } catch (Throwable ignored) {}
-            }
-        });
+        btnOverlayPerm = makeBtn("2. Cấp quyền Hiển thị trên ứng dụng khác", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để cấp quyền Hiển thị nổi", this::openOverlaySettings));
         LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         opLp.topMargin = dp(8);
         permsCard.addView(btnOverlayPerm, opLp);
 
-        btnDefaultHomePerm = makeBtn("3. Đặt làm Màn hình chính mặc định", "#B91C1C", v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-            } catch (Throwable e) {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            }
-        });
+        btnDefaultHomePerm = makeBtn("3. Đặt làm Màn hình chính mặc định", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để đặt Home mặc định", this::openHomeSettings));
         LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hpLp.topMargin = dp(8);
         permsCard.addView(btnDefaultHomePerm, hpLp);
@@ -342,6 +396,18 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ipLp.topMargin = dp(8);
         permsCard.addView(btnInstallPerm, ipLp);
+
+        btnDeviceAdminPerm = makeBtn("5. Bật Chống gỡ app (Device Admin)", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để bật Chống gỡ (Device Admin)", this::openDeviceAdminSetup));
+        LinearLayout.LayoutParams daLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        daLp.topMargin = dp(8);
+        permsCard.addView(btnDeviceAdminPerm, daLp);
+
+        btnAccessibilityPerm = makeBtn("6. Bật Chặn thoát tức thì (Accessibility)", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để bật Chặn thoát tức thì", this::openAccessibilitySetup));
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.topMargin = dp(8);
+        permsCard.addView(btnAccessibilityPerm, acLp);
         root.addView(permsCard, pcLp);
 
         // Configurable Kids Tools Card
@@ -431,11 +497,38 @@ public final class MainActivity extends Activity {
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
         boolean isDefaultHome = UsageTracker.isDefaultHomeLauncher(this);
         boolean hasInstallPerm = AppUpdater.canRequestPackageInstalls(this);
-        permsCard.setVisibility((hasUsage && hasOverlay && isDefaultHome && hasInstallPerm) ? View.GONE : View.VISIBLE);
+        boolean isOwner = KidDeviceAdminReceiver.isDeviceOwnerActive(this);
+        boolean isAdmin = isOwner || KidDeviceAdminReceiver.isDeviceAdminActive(this);
+        boolean hasAccessibility = KioskAccessibilityService.isServiceEnabled(this);
+
+        int shieldScore = (isDefaultHome ? 1 : 0)
+                + (hasAccessibility ? 1 : 0)
+                + (isAdmin ? 1 : 0)
+                + (isOwner ? 1 : 0)
+                + (hasUsage ? 1 : 0)
+                + (hasOverlay ? 1 : 0);
+        int tier = isOwner ? 3 : ((hasAccessibility && isAdmin) ? 2 : 1);
+        int escapes = store.getEscapeAttemptsToday();
+        String tierLabel = tier == 3
+                ? ("🔒 Cấp 3 — Device Owner (" + shieldScore + "/6 lớp)")
+                : (tier == 2
+                        ? ("🛡️ Cấp 2 — Nâng cao (" + shieldScore + "/6 lớp)")
+                        : ("⚠️ Cấp 1 — Cơ bản (" + shieldScore + "/6 lớp)"));
+        if (escapes > 0) {
+            tierLabel += " • " + escapes + " lần thử thoát";
+        }
+        shieldSummaryView.setText(tierLabel);
+        shieldSummaryView.setTextColor(Color.parseColor(
+                tier == 3 ? "#86EFAC" : (tier == 2 ? "#7DD3FC" : "#FDE68A")));
+
+        boolean allCoreSetup = hasUsage && hasOverlay && isDefaultHome && hasInstallPerm && isAdmin && hasAccessibility;
+        permsCard.setVisibility(allCoreSetup ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
         btnDefaultHomePerm.setVisibility(isDefaultHome ? View.GONE : View.VISIBLE);
         btnInstallPerm.setVisibility(hasInstallPerm ? View.GONE : View.VISIBLE);
+        btnDeviceAdminPerm.setVisibility(isAdmin ? View.GONE : View.VISIBLE);
+        btnAccessibilityPerm.setVisibility(hasAccessibility ? View.GONE : View.VISIBLE);
 
         int latestCode = store.getLatestVersionCode();
         int installedCode = AppUpdater.getInstalledVersionCode(this);
@@ -655,14 +748,15 @@ public final class MainActivity extends Activity {
         }
 
         PackageManager pm = getPackageManager();
-        for (int i = 0; i < visible.size(); i += 3) {
+        int cols = getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 5 : 3;
+        for (int i = 0; i < visible.size(); i += cols) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i > 0) rlp.topMargin = dp(8);
 
-            for (int col = 0; col < 3; col++) {
+            for (int col = 0; col < cols; col++) {
                 int idx = i + col;
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 clp.setMargins(dp(4), 0, dp(4), 0);
@@ -776,15 +870,136 @@ public final class MainActivity extends Activity {
     }
 
     private void requestInstallPermissionSafely() {
+        runWithParentPinIfNeeded("🔐 Nhập PIN để cấp quyền Tự cập nhật", this::openUnknownSourcesSettings);
+    }
+
+    private void runWithParentPinIfNeeded(String title, Runnable action) {
         if (store.isPaired() && !store.isParentMode()) {
-            showParentPinPrompt("🔐 Nhập PIN để cấp quyền Tự cập nhật", this::openUnknownSourcesSettings);
+            showParentPinPrompt(title, action);
         } else {
-            openUnknownSourcesSettings();
+            action.run();
         }
     }
 
+    private void prepareSettingsBypass() {
+        store.setSettingsBypassUntilMs(System.currentTimeMillis() + 90000L);
+        KidDeviceAdminReceiver.clearKidsDeviceOwnerPolicies(this);
+        KidDeviceAdminReceiver.stopLockTaskSafely(this);
+    }
+
+    private void openUsageSettings() {
+        prepareSettingsBypass();
+        try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
+    }
+
+    private void openOverlaySettings() {
+        prepareSettingsBypass();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void openHomeSettings() {
+        prepareSettingsBypass();
+        try {
+            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+        } catch (Throwable e) {
+            try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void openDeviceAdminSetup() {
+        prepareSettingsBypass();
+        try {
+            Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+            intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, KidDeviceAdminReceiver.getComponentName(this));
+            intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "Ngăn tự ý gỡ TQD KidGuard khi chưa có mã PIN của bố mẹ.");
+            startActivity(intent);
+        } catch (Throwable e) {
+            Toast.makeText(this, "Không mở được cài đặt Quản trị thiết bị", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openAccessibilitySetup() {
+        prepareSettingsBypass();
+        new AlertDialog.Builder(this)
+                .setTitle("🛡️ Bật Chặn thoát tức thì (Trợ năng)")
+                .setMessage("TQD KidGuard chỉ đọc tên gói ứng dụng đang mở để chặn Cài đặt & thanh thông báo ngay lập tức — hoàn toàn không đọc nội dung, mật khẩu hay tin nhắn.\n\nTrong màn hình tiếp theo, hãy chọn 'TQD KidGuard — Chặn thoát tức thì' và gạt BẬT.")
+                .setPositiveButton("Mở Cài đặt Trợ năng", (d, w) -> {
+                    prepareSettingsBypass();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Throwable e) {
+                        Toast.makeText(this, "Không mở được Cài đặt Trợ năng", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void openProtectionMaintenanceDialog() {
+        boolean isOwner = KidDeviceAdminReceiver.isDeviceOwnerActive(this);
+        boolean isAdmin = isOwner || KidDeviceAdminReceiver.isDeviceAdminActive(this);
+        boolean hasAcc = KioskAccessibilityService.isServiceEnabled(this);
+        boolean isHome = UsageTracker.isDefaultHomeLauncher(this);
+        boolean hasUsage = UsageTracker.hasUsageAccess(this);
+        boolean hasOverlay = UsageTracker.canDrawOverlays(this);
+        boolean canInstall = AppUpdater.canRequestPackageInstalls(this);
+
+        StringBuilder msg = new StringBuilder();
+        msg.append(isHome ? "✅" : "❌").append(" Màn hình chính mặc định (Home)\n");
+        msg.append(hasAcc ? "✅" : "❌").append(" Chặn thoát tức thì (Accessibility)\n");
+        msg.append(isAdmin ? "✅" : "❌").append(" Chống gỡ ứng dụng (Device Admin)\n");
+        msg.append(isOwner ? "✅" : "⚪").append(" Device Owner (Khóa cứng tuyệt đối)\n");
+        msg.append(hasUsage ? "✅" : "❌").append(" Thống kê sử dụng (Usage Access)\n");
+        msg.append(hasOverlay ? "✅" : "❌").append(" Hiển thị nổi (Overlay)\n");
+        msg.append(canInstall ? "✅" : "❌").append(" Tự động cập nhật OTA\n");
+        msg.append("\n📊 Số lần cố thoát hôm nay: ").append(store.getEscapeAttemptsToday());
+        if (!store.getLastEscapeAttempt().isEmpty()) {
+            msg.append(" (gần nhất: ").append(store.getLastEscapeAttempt()).append(")");
+        }
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("🛡️ Bảo vệ Kiosk & Bảo trì")
+                .setMessage(msg.toString())
+                .setNegativeButton("Đóng", null);
+
+        if (!hasAcc) {
+            b.setPositiveButton("Bật Chặn tức thì", (d, w) -> openAccessibilitySetup());
+        } else if (!isAdmin) {
+            b.setPositiveButton("Bật Chống gỡ app", (d, w) -> openDeviceAdminSetup());
+        }
+
+        if (isAdmin || isOwner) {
+            b.setNeutralButton("🔓 Tắt Chống gỡ (Bảo trì)", (d, w) -> confirmDeactivateDeviceAdmin(isOwner));
+        }
+        b.show();
+    }
+
+    private void confirmDeactivateDeviceAdmin(boolean isOwner) {
+        new AlertDialog.Builder(this)
+                .setTitle("🔓 Tắt Quyền Chống gỡ?")
+                .setMessage(isOwner
+                        ? "Thiết bị đang bật Device Owner. Thao tác này sẽ tắt Lock Task, bỏ các giới hạn hệ thống và tắt quyền Quản trị để bạn bảo trì hoặc gỡ ứng dụng."
+                        : "Thao tác này sẽ tắt Quyền Quản trị thiết bị (Device Admin) để bạn bảo trì hoặc gỡ cài đặt TQD KidGuard.")
+                .setPositiveButton("Xác nhận tắt", (d, w) -> {
+                    boolean ok = KidDeviceAdminReceiver.deactivateAdminForMaintenance(this);
+                    refreshUi();
+                    if (ok) {
+                        Toast.makeText(this, "✅ Đã tắt quyền Chống gỡ để bảo trì.", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "⚠️ Không thể tắt tự động — dùng lệnh ADB: ./scripts/enable-device-owner.sh --remove", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
+    }
+
     private void openUnknownSourcesSettings() {
-        store.setSettingsBypassUntilMs(System.currentTimeMillis() + 45000L);
+        prepareSettingsBypass();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -905,6 +1120,9 @@ public final class MainActivity extends Activity {
 
     private void switchToParentHome() {
         store.setParentMode(true);
+        store.setSettingsBypassUntilMs(System.currentTimeMillis() + 120000L);
+        KidDeviceAdminReceiver.clearKidsDeviceOwnerPolicies(this);
+        KidDeviceAdminReceiver.stopLockTaskSafely(this);
         Intent pi = new Intent(this, KidsGuardService.class);
         pi.setAction(KidsGuardService.ACTION_ENTER_PARENT_MODE);
         startGuardServiceWithIntent(pi);

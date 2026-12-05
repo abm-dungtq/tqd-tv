@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.dirname(__dirname);
+const versionJson = JSON.parse(fs.readFileSync(path.join(rootDir, "releases", "version.json"), "utf8"));
 const PORT = 18787;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -618,8 +621,8 @@ async function runTests() {
     // 14. OTA Auto-Update Release Metadata, Checksum & Remote Trigger
     const latestRes = await req("/api/app/latest");
     assert.equal(latestRes.status, 200);
-    assert.ok(latestRes.body.release.versionCode >= 6);
-    assert.equal(latestRes.body.release.versionName, "3.5");
+    assert.equal(latestRes.body.release.versionCode, versionJson.phone.versionCode);
+    assert.equal(latestRes.body.release.versionName, versionJson.phone.versionName);
     assert.match(latestRes.body.release.sha256, /^[a-f0-9]{64}$/i);
     assert.ok(latestRes.body.release.sizeBytes > 10000);
     assert.ok(latestRes.body.release.apkUrl.includes("/phone.apk"));
@@ -641,12 +644,12 @@ async function runTests() {
       }
     });
     assert.equal(syncVer.status, 200);
-    assert.equal(syncVer.body.latestRelease.versionName, "3.5");
+    assert.equal(syncVer.body.latestRelease.versionName, latestRes.body.release.versionName);
     assert.equal(syncVer.body.latestRelease.sha256, latestRes.body.release.sha256);
 
     const meVer = await req("/api/me", { token: parentToken });
     assert.equal(meVer.status, 200);
-    assert.equal(meVer.body.latestRelease.versionName, "3.5");
+    assert.equal(meVer.body.latestRelease.versionName, latestRes.body.release.versionName);
     const devVer = meVer.body.devices.find(d => d.deviceId === "phone_test01");
     assert.equal(devVer.runtime.appVersionCode, 5);
     assert.equal(devVer.runtime.appVersionName, "3.4");
@@ -670,7 +673,121 @@ async function runTests() {
     assert.equal(updCmd.payload.forcePrompt, true);
     console.log("[PASS] 14. OTA Auto-Update Release Metadata, Checksum & Remote Trigger");
 
-    console.log("\nALL 14 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+    // 15. Dual Phone+Tablet OTA, Tablet Sync & Kiosk Shield Health Persistence
+    assert.ok(home.body.includes("kioskShieldCard"));
+    assert.ok(home.body.includes("kioskOemModal"));
+    assert.ok(home.body.includes("dlTabletVerTag"));
+
+    const tabApkRedir = await req("/tablet.apk", { redirect: "manual" });
+    assert.equal(tabApkRedir.status, 302);
+    assert.ok(tabApkRedir.headers.get("location").includes("tqd-tablet-guard.apk"));
+    assert.equal(tabApkRedir.headers.get("cache-control"), "no-store");
+
+    assert.ok(latestRes.body.phone);
+    assert.ok(latestRes.body.tablet);
+    assert.equal(latestRes.body.phone.sha256, versionJson.phone.sha256);
+    assert.equal(latestRes.body.tablet.versionCode, versionJson.tablet.versionCode);
+    assert.equal(latestRes.body.tablet.versionName, versionJson.tablet.versionName);
+    assert.equal(latestRes.body.tablet.sha256, versionJson.tablet.sha256);
+    assert.match(latestRes.body.tablet.sha256, /^[a-f0-9]{64}$/i);
+    assert.ok(latestRes.body.tablet.sizeBytes > 10000);
+    assert.ok(latestRes.body.tablet.apkUrl.includes("/tablet.apk"));
+
+    assert.ok(meVer.body.latestReleases);
+    assert.equal(meVer.body.latestReleases.phone.sha256, latestRes.body.phone.sha256);
+    assert.equal(meVer.body.latestReleases.tablet.sha256, latestRes.body.tablet.sha256);
+
+    const tabReg = await req("/api/device/register-code", {
+      method: "POST",
+      body: { deviceId: "tablet_test01", deviceType: "tablet", appFlavor: "guard", model: "SM-T505" }
+    });
+    assert.equal(tabReg.status, 200);
+    const tabToken = tabReg.body.deviceToken;
+
+    const tabPair = await req("/api/devices/pair", {
+      method: "POST",
+      token: parentToken,
+      body: { pairingCode: tabReg.body.pairingCode, deviceName: "Tablet của Bống", deviceType: "tablet" }
+    });
+    assert.equal(tabPair.status, 200);
+    assert.equal(tabPair.body.pairedDevice.deviceType, "tablet");
+
+    const escapeTs = Date.now();
+    const tabSync = await req("/api/device/sync", {
+      method: "POST",
+      body: {
+        deviceId: "tablet_test01",
+        deviceToken: tabToken,
+        appVersionCode: 1,
+        appVersionName: "1.0",
+        canInstallUpdates: true,
+        kioskHealth: {
+          kioskTier: 2,
+          isDeviceOwner: false,
+          isDeviceAdmin: true,
+          hasAccessibility: true,
+          isDefaultHome: true,
+          hasUsageAccess: true,
+          hasOverlay: true,
+          canInstallUpdates: true,
+          escapeAttemptsToday: 4,
+          lastEscapeAttempt: "com.android.settings",
+          lastEscapeAt: escapeTs
+        }
+      }
+    });
+    assert.equal(tabSync.status, 200);
+    assert.equal(tabSync.body.latestRelease.versionCode, latestRes.body.tablet.versionCode);
+    assert.equal(tabSync.body.latestRelease.sha256, latestRes.body.tablet.sha256);
+    assert.ok(tabSync.body.latestRelease.apkUrl.includes("/tablet.apk"));
+
+    // Subsequent partial sync preserves kioskHealth cleanly
+    const tabSyncPartial = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "tablet_test01", deviceToken: tabToken, batteryLevel: 92 }
+    });
+    assert.equal(tabSyncPartial.status, 200);
+
+    const meTab = await req("/api/me", { token: parentToken });
+    const tabDev = meTab.body.devices.find(d => d.deviceId === "tablet_test01");
+    assert.ok(tabDev);
+    assert.equal(tabDev.batteryLevel, 92);
+    assert.ok(tabDev.runtime.kioskHealth);
+    assert.equal(tabDev.runtime.kioskHealth.kioskTier, 2);
+    assert.equal(tabDev.runtime.kioskHealth.isDeviceOwner, false);
+    assert.equal(tabDev.runtime.kioskHealth.isDeviceAdmin, true);
+    assert.equal(tabDev.runtime.kioskHealth.hasAccessibility, true);
+    assert.equal(tabDev.runtime.kioskHealth.isDefaultHome, true);
+    assert.equal(tabDev.runtime.kioskHealth.hasUsageAccess, true);
+    assert.equal(tabDev.runtime.kioskHealth.hasOverlay, true);
+    assert.equal(tabDev.runtime.kioskHealth.canInstallUpdates, true);
+    assert.equal(tabDev.runtime.kioskHealth.escapeAttemptsToday, 4);
+    assert.equal(tabDev.runtime.kioskHealth.lastEscapeAttempt, "com.android.settings");
+    assert.equal(tabDev.runtime.kioskHealth.lastEscapeAt, escapeTs);
+
+    const tabUpd = await req("/api/devices/command", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "tablet_test01", commandType: "update_app", payload: {} }
+    });
+    assert.equal(tabUpd.status, 200);
+    assert.equal(tabUpd.body.latestRelease.sha256, latestRes.body.tablet.sha256);
+    assert.ok(tabUpd.body.latestRelease.apkUrl.includes("/tablet.apk"));
+
+    const tabSyncCmd = await req("/api/device/sync", {
+      method: "POST",
+      body: { deviceId: "tablet_test01", deviceToken: tabToken }
+    });
+    const tabUpdCmd = tabSyncCmd.body.commands.find(c => c.commandType === "update_app");
+    assert.ok(tabUpdCmd);
+    assert.equal(tabUpdCmd.payload.versionCode, latestRes.body.tablet.versionCode);
+    assert.equal(tabUpdCmd.payload.versionName, latestRes.body.tablet.versionName);
+    assert.equal(tabUpdCmd.payload.sha256, latestRes.body.tablet.sha256);
+    assert.ok(tabUpdCmd.payload.apkUrl.includes("/tablet.apk"));
+    assert.equal(tabUpdCmd.payload.forcePrompt, true);
+    console.log("[PASS] 15. Dual Phone+Tablet OTA, Tablet Sync & Kiosk Shield Health");
+
+    console.log("\nALL 15 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
   } catch (err) {
     console.error("TEST FAILED:", err);
     console.error("WRANGLER LOGS:\n" + logs);

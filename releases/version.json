@@ -1,11 +1,20 @@
 {
   "phone": {
+    "versionCode": 7,
+    "versionName": "3.6",
+    "sizeBytes": 62109,
+    "sha256": "9589413077e3e9f2508cc06d766a1ad8244afde3ba09f1387a88a314c63ac7a8",
+    "apkUrl": "https://tv.tqd.me/phone.apk?v=7",
+    "releaseNotes": "Khiên Chống Thoát Kiosk đa lớp (Device Owner Lock Task, Accessibility <50ms, Device Admin chống gỡ), báo cáo cảnh báo vượt rào & OTA tự động",
+    "builtAt": 1796482373522
+  },
+  "tablet": {
     "versionCode": 6,
-    "versionName": "3.5",
-    "sizeBytes": 50656,
-    "sha256": "52c42b9436d30f3af1e4108006135fa4d9fab2c442bea34f27046407e2045a06",
-    "apkUrl": "https://tv.tqd.me/phone.apk?v=6",
-    "releaseNotes": "Tự động cập nhật OTA trong app, chỉnh chính xác thời gian còn lại, chống spam xin giờ và theo dõi ứng dụng trực tiếp",
-    "builtAt": 1796455670502
+    "versionName": "3.6",
+    "sizeBytes": 67951,
+    "sha256": "2d32511d0d008e15da8f23071a612f939744e0aff13832fc0a9372bb4b06f899",
+    "apkUrl": "https://tv.tqd.me/tablet.apk?v=6",
+    "releaseNotes": "Giao diện Tablet-First, đồng bộ thời gian thực qua Cloud, Khiên Chống Thoát Kiosk đa lớp (Device Owner, Accessibility, chống chia đôi màn hình) & OTA tự động",
+    "builtAt": 1796482373522
   }
 }

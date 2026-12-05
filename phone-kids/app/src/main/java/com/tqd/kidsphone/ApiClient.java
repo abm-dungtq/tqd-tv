@@ -63,7 +63,8 @@ public final class ApiClient {
             int appVersionCode,
             String appVersionName,
             boolean canInstallUpdates,
-            String updateStatus
+            String updateStatus,
+            JSONObject kioskHealth
     ) {
         try {
             if (store.getDeviceToken().isEmpty()) {
@@ -89,6 +90,9 @@ public final class ApiClient {
             body.put("canInstallUpdates", canInstallUpdates);
             body.put("updateStatus", updateStatus != null ? updateStatus : "up_to_date");
             body.put("dayKey", DeviceStore.todayKey());
+            if (kioskHealth != null) {
+                body.put("kioskHealth", kioskHealth);
+            }
 
             JSONArray appsArr = new JSONArray();
             if (usageApps != null) {

@@ -1,179 +1,245 @@
 package com.gathin.tabletguard;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
+import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
-public class TabletAccessibilityService extends AccessibilityService {
+/**
+ * Strictly transparent AccessibilityService (canRetrieveWindowContent="false", TYPE_WINDOW_STATE_CHANGED ONLY).
+ * Reads ONLY the foreground window package/class name — zero screen content, text, or keystrokes —
+ * to intercept escape vectors (Settings, PackageInstaller, Play Store, OEM optimizers, Recents,
+ * Notification/Quick Settings shade, Split-Screen/DeX, other launchers) in <50ms during Kids Mode.
+ */
+public final class TabletAccessibilityService extends AccessibilityService {
 
     private static volatile WeakReference<TabletAccessibilityService> instanceRef = new WeakReference<>(null);
-    private static volatile String lastWindowTitle = "";
-    private static volatile String lastWindowChannel = "";
-    private static volatile String lastYoutubePkg = "";
-    private static long lastScrapeMs = 0L;
-
-    public static TabletAccessibilityService getInstance() {
-        return instanceRef.get();
-    }
+    private static volatile String lastObservedPkg = "";
+    private static volatile String lastRecordedEscapeTarget = "";
+    private static volatile long lastRecordedEscapeAtMs = 0L;
+    private static volatile long lastEnforceAtMs = 0L;
 
     public static boolean isConnected() {
         return instanceRef.get() != null;
     }
 
-    public static String getScrapedTitle(String pkg) {
-        if (pkg != null && pkg.equals(lastYoutubePkg)) {
-            return lastWindowTitle;
-        }
-        return "";
+    public static String getLastObservedPackage() {
+        return lastObservedPkg;
     }
 
-    public static String getScrapedChannel(String pkg) {
-        if (pkg != null && pkg.equals(lastYoutubePkg)) {
-            return lastWindowChannel;
+    public static boolean performHomeActionStatic() {
+        TabletAccessibilityService svc = instanceRef.get();
+        if (svc == null) return false;
+        try {
+            return svc.performGlobalAction(GLOBAL_ACTION_HOME);
+        } catch (Throwable e) {
+            return false;
         }
-        return "";
     }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instanceRef = new WeakReference<>(this);
-        TabletControlManager.init(this, this);
-        TabletWebServer.ensureRunning(this);
-        TabletCloudClient.ensureRunning(this);
+        Intent i = new Intent(this, TabletGuardService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { startForegroundService(i); } catch (Throwable ignored) {}
+        } else {
+            try { startService(i); } catch (Throwable ignored) {}
+        }
     }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null) return;
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;
         String pkg = pkgCs.toString();
-        if (pkg.isEmpty() || "com.android.systemui".equals(pkg) || getPackageName().equals(pkg)) {
+        if (pkg.isEmpty()) return;
+
+        lastObservedPkg = pkg;
+
+        DeviceStore store = new DeviceStore(this);
+        if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) {
+            return;
+        }
+        if (pkg.equals(getPackageName())) {
             return;
         }
 
-        int type = event.getEventType();
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            String prev = TabletControlManager.getForegroundPackage();
-            TabletControlManager.updateForegroundPackage(pkg);
-            TabletControlManager.enforceAppOrDeviceLockIfNeeded(pkg);
-            if (!pkg.equals(prev)) {
-                TabletCloudClient.publishStateSoon();
+        String cls = event.getClassName() != null ? event.getClassName().toString() : "";
+        String clsLow = cls.toLowerCase(Locale.US);
+        long now = System.currentTimeMillis();
+
+        // 1. Collapse Notification / Quick Settings shade, Control Center, Recents, Taskbar, or Split-Screen divider
+        if ("com.android.systemui".equals(pkg) || "com.huawei.controlcenter".equals(pkg)) {
+            if ("com.huawei.controlcenter".equals(pkg) || (isInteractiveUnlocked() && isSystemUiEscapeWindow(clsLow))) {
+                collapseShadeOrRecents(clsLow);
+                recordAttemptDebounced(store, "Thanh thông báo / Đa nhiệm", now);
+                notifyGuardEnforce(pkg, "Cài đặt nhanh / Đa nhiệm");
             }
+            return;
         }
 
-        // Scrape video title inside YouTube / YouTube Kids / SmartTube / TikTok if MediaSession lacks metadata
-        if (isVideoApp(pkg)) {
-            long now = android.os.SystemClock.uptimeMillis();
-            if (now - lastScrapeMs > 1500L) {
-                lastScrapeMs = now;
-                scrapeActiveWindowTexts(pkg);
-            }
+        // Allow active IME keyboards and phone calls
+        if (UsageTracker.getEnabledInputMethodPackages(this).contains(pkg) || isPhoneCallPkg(pkg)) {
+            return;
         }
-    }
 
-    private static boolean isVideoApp(String pkg) {
-        return "com.google.android.youtube".equals(pkg)
-                || "com.google.android.apps.youtube.kids".equals(pkg)
-                || "org.smarttube.stable".equals(pkg)
-                || "com.ss.android.ugc.trill".equals(pkg)
-                || "com.zhiliaoapp.musically".equals(pkg);
-    }
+        // 2. Respect PIN-verified settings setup bypass & SHA-256 verified OTA installer bypass
+        if (UsageTracker.isInstallerPackage(pkg) && now < store.getUpdateBypassUntilMs()) {
+            return;
+        }
+        if (UsageTracker.isSettingsOrAdminPackage(pkg) && now < store.getSettingsBypassUntilMs()) {
+            return;
+        }
 
-    private void scrapeActiveWindowTexts(String pkg) {
-        try {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root == null) return;
-            List<String> texts = new ArrayList<>();
-            collectTexts(root, texts, 0);
-            root.recycle();
-            String bestTitle = "";
-            String bestSub = "";
-            for (String t : texts) {
-                if (t.length() >= 8 && !isUiBoilerplate(t)) {
-                    if (bestTitle.isEmpty()) {
-                        bestTitle = t;
-                    } else if (bestSub.isEmpty() && !t.equals(bestTitle) && t.length() <= 60) {
-                        bestSub = t;
-                        break;
-                    }
+        // 3. Block other launchers (including Stock Launcher Recents & Samsung DeX)
+        if (UsageTracker.getOtherLauncherPackages(this).contains(pkg)
+                || clsLow.contains("recents")
+                || clsLow.contains("overview")) {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            bringKidsHomeToFront();
+            recordAttemptDebounced(store, "Màn hình chính khác / Đa nhiệm (" + pkg + ")", now);
+            notifyGuardEnforce(pkg, "Màn hình khác");
+            return;
+        }
+
+        // 4. Block OEM Settings, PackageInstaller, PermissionController, Play Store, Files, Optimizers
+        if (UsageTracker.isProtectedSystemOrEscapePackage(pkg)) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            bringKidsHomeToFront();
+            recordAttemptDebounced(store, UsageTracker.getAppLabel(this, pkg) + " (" + pkg + ")", now);
+            notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
+            return;
+        }
+
+        // 5. Enforce lock / bedtime / time-up / app blacklist / strict whitelist immediately
+        boolean tempUnlocked = now < store.getTempUnlockUntilMs();
+        if (store.isManualLocked()
+                || (!tempUnlocked && (store.isCurrentlyBedtime() || store.getRemainingSec() <= 0))) {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            bringKidsHomeToFront();
+            notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
+            return;
+        }
+
+        if (!tempUnlocked && !UsageTracker.getAlwaysAllowedSystemPackages(this).contains(pkg)) {
+            boolean allowedTool = (store.isToolEnabled("calculator", true) && pkg.contains("calculator"))
+                    || (store.isToolEnabled("camera", false) && pkg.contains("camera"))
+                    || (store.isToolEnabled("clock", true) && (pkg.contains("deskclock") || pkg.contains("clock")));
+            if (!allowedTool) {
+                boolean blocked = store.isStrictWhitelist()
+                        ? !store.getAllowedPackages().contains(pkg)
+                        : store.getBlockedPackages().contains(pkg);
+                if (blocked) {
+                    performGlobalAction(GLOBAL_ACTION_HOME);
+                    bringKidsHomeToFront();
+                    notifyGuardEnforce(pkg, UsageTracker.getAppLabel(this, pkg));
                 }
             }
-            if (!bestTitle.isEmpty()) {
-                lastYoutubePkg = pkg;
-                lastWindowTitle = bestTitle;
-                lastWindowChannel = bestSub;
-            }
-        } catch (Throwable ignored) {
         }
     }
 
-    private static boolean isUiBoilerplate(String s) {
-        String low = s.toLowerCase();
-        return low.equals("youtube")
-                || low.equals("trang chủ")
-                || low.equals("home")
-                || low.equals("shorts")
-                || low.equals("kênh đăng ký")
-                || low.equals("subscriptions")
-                || low.equals("thư viện")
-                || low.equals("library")
-                || low.equals("tìm kiếm")
-                || low.equals("search")
-                || low.startsWith("đăng ký")
-                || low.startsWith("chia sẻ")
-                || low.matches("^[0-9:\\s/]+$");
-    }
-
-    private static void collectTexts(AccessibilityNodeInfo node, List<String> out, int depth) {
-        if (node == null || depth > 14 || out.size() >= 18) return;
-        CharSequence t = node.getText();
-        if (t != null) {
-            String s = t.toString().trim();
-            if (!s.isEmpty() && s.length() <= 140) {
-                out.add(s);
-            }
-        }
-        int count = node.getChildCount();
-        for (int i = 0; i < count && out.size() < 18; i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) {
-                collectTexts(child, out, depth + 1);
-                child.recycle();
-            }
-        }
-    }
-
-    public static boolean performAction(String action) {
-        TabletAccessibilityService svc = instanceRef.get();
-        if (svc == null) return false;
+    private boolean isInteractiveUnlocked() {
         try {
-            if ("back".equals(action)) {
-                return svc.performGlobalAction(GLOBAL_ACTION_BACK);
-            } else if ("home".equals(action)) {
-                return svc.performGlobalAction(GLOBAL_ACTION_HOME);
-            } else if ("recents".equals(action) || "menu".equals(action)) {
-                return svc.performGlobalAction(GLOBAL_ACTION_RECENTS);
-            } else if ("power".equals(action) || "lock_screen".equals(action)) {
-                if (Build.VERSION.SDK_INT >= 28) {
-                    return svc.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
-                }
-                return svc.performGlobalAction(GLOBAL_ACTION_HOME);
-            }
-        } catch (Throwable ignored) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            boolean on = pm == null || pm.isInteractive();
+            boolean locked = km != null && km.isKeyguardLocked();
+            return on && !locked;
+        } catch (Throwable e) {
+            return true;
         }
-        return false;
+    }
+
+    private static boolean isSystemUiEscapeWindow(String clsLow) {
+        if (clsLow.isEmpty()) return false;
+        if (clsLow.contains("volume") || clsLow.contains("toast") || clsLow.contains("keyguard") || clsLow.contains("bouncer")) {
+            return false;
+        }
+        return clsLow.contains("shade")
+                || clsLow.contains("notificationshade")
+                || clsLow.contains("notificationpanel")
+                || clsLow.contains("qs")
+                || clsLow.contains("quicksettings")
+                || clsLow.contains("statusbar")
+                || clsLow.contains("recents")
+                || clsLow.contains("overview")
+                || clsLow.contains("taskbar")
+                || clsLow.contains("split")
+                || clsLow.contains("divider")
+                || clsLow.contains("globalactions")
+                || clsLow.equals("android.widget.framelayout");
+    }
+
+    private void collapseShadeOrRecents(String clsLow) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    && !clsLow.contains("recents")
+                    && !clsLow.contains("overview")) {
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                performGlobalAction(GLOBAL_ACTION_HOME);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void bringKidsHomeToFront() {
+        long now = System.currentTimeMillis();
+        if (now - lastEnforceAtMs < 350L) return;
+        lastEnforceAtMs = now;
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.putExtra(MainActivity.EXTRA_ENTER_KIDS_MODE, true);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Throwable ignored) {}
+    }
+
+    private void notifyGuardEnforce(String pkg, String label) {
+        try {
+            Intent i = new Intent(this, TabletGuardService.class);
+            i.setAction(TabletGuardService.ACTION_ENFORCE_ESCAPE);
+            i.putExtra("pkg", pkg);
+            i.putExtra("label", label);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(i);
+            } else {
+                startService(i);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void recordAttemptDebounced(DeviceStore store, String target, long now) {
+        if (target.equals(lastRecordedEscapeTarget) && (now - lastRecordedEscapeAtMs) < 1500L) {
+            return;
+        }
+        lastRecordedEscapeTarget = target;
+        lastRecordedEscapeAtMs = now;
+        store.recordEscapeAttempt(target);
+    }
+
+    private static boolean isPhoneCallPkg(String pkg) {
+        return pkg != null && (pkg.contains("incallui")
+                || pkg.contains("telecom")
+                || pkg.contains("dialer")
+                || "com.android.phone".equals(pkg));
     }
 
     @Override
-    public void onInterrupt() {
-    }
+    public void onInterrupt() {}
 
     @Override
     public void onDestroy() {

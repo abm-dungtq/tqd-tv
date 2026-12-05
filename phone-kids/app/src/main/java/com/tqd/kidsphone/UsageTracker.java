@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
@@ -31,6 +32,113 @@ import java.util.Set;
  * Collects ONLY app package names and usage durations (never reads text, messages, or media content).
  */
 public final class UsageTracker {
+
+    private static final Set<String> PROTECTED_ESCAPE_PACKAGES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            // Samsung One UI
+            "com.samsung.android.lool",
+            "com.samsung.android.packageinstaller",
+            "com.samsung.android.forest",
+            "com.sec.android.app.launcher",
+            "com.sec.android.app.desktoplauncher",
+            "com.samsung.android.sm.devicesecurity",
+            "com.samsung.android.app.appsedge",
+            "com.samsung.android.app.cocktailbarservice",
+            "com.sec.android.app.samsungapps",
+            "com.sec.android.app.myfiles",
+            "com.samsung.android.app.galaxyfinder",
+            "com.samsung.android.bixby.agent",
+            // Xiaomi MIUI / HyperOS
+            "com.miui.securitycenter",
+            "com.miui.packageinstaller",
+            "com.miui.home",
+            "com.miui.cleanmaster",
+            "com.miui.powerkeeper",
+            "com.lbe.security.miui",
+            "com.xiaomi.misettings",
+            "com.miui.securitycore",
+            "com.mi.android.globallauncher",
+            "com.xiaomi.market",
+            "com.xiaomi.mipicks",
+            "com.mi.android.globalFileexplorer",
+            // OPPO / Realme / OnePlus ColorOS
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.coloros.securitypermission",
+            "com.oplus.securitypermission",
+            "com.oppo.launcher",
+            "com.oplus.appdetail",
+            "com.coloros.packageinstaller",
+            "com.coloros.smartsidebar",
+            "com.oplus.smartsidebar",
+            "com.heytap.market",
+            "com.oppo.market",
+            "com.coloros.filemanager",
+            "com.oneplus.filemanager",
+            // Vivo / iQOO FuntouchOS
+            "com.iqoo.secure",
+            "com.vivo.permissionmanager",
+            "com.bbk.launcher2",
+            "com.vivo.packageinstaller",
+            "com.vivo.appstore",
+            "com.android.filemanager",
+            // Huawei EMUI / HarmonyOS
+            "com.huawei.systemmanager",
+            "com.huawei.android.launcher",
+            "com.huawei.appmarket",
+            "com.huawei.parentcontrol",
+            "com.huawei.hwstartupguide",
+            "com.huawei.android.packageinstaller",
+            "com.huawei.controlcenter",
+            "com.huawei.hwdockbar",
+            "com.huawei.ohos.hiwindow",
+            "com.huawei.ohos.famanager",
+            "com.huawei.android.internal.app",
+            "com.huawei.filemanager",
+            "com.huawei.privatespace",
+            "com.huawei.securitymgr",
+            "com.huawei.search",
+            "com.huawei.hiassistant",
+            "com.huawei.browser",
+            // Amazon Fire OS
+            "com.amazon.firelauncher",
+            "com.amazon.settings",
+            "com.amazon.venezia",
+            "com.amazon.cloud9",
+            "com.amazon.tahoe",
+            "com.amazon.dee.app",
+            "com.amazon.alexa.multimodal.gemini",
+            // Lenovo Tab (ZUI)
+            "com.tblenovo.launcher",
+            "com.zui.launcher",
+            "com.zui.safecenter",
+            // Google / Stock Android
+            "com.android.settings",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.vending",
+            "com.android.documentsui",
+            "com.google.android.documentsui",
+            "com.android.google.wellbeing",
+            "com.google.android.apps.wellbeing",
+            "com.android.shell",
+            "com.google.android.apps.nexuslauncher",
+            "com.android.launcher3",
+            "com.google.android.tvlauncher",
+            "com.google.android.googlequicksearchbox"
+    )));
+
+    private static final Set<String> INSTALLER_PACKAGES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+            "com.miui.packageinstaller",
+            "com.oplus.appdetail",
+            "com.coloros.packageinstaller",
+            "com.vivo.packageinstaller",
+            "com.huawei.android.packageinstaller"
+    )));
 
     public static final class AppItem {
         public final String pkg;
@@ -88,6 +196,21 @@ public final class UsageTracker {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx);
     }
 
+    public static Set<String> getEnabledInputMethodPackages(Context ctx) {
+        Set<String> imes = new HashSet<>();
+        try {
+            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                    if (info != null && info.getPackageName() != null) {
+                        imes.add(info.getPackageName());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return imes;
+    }
+
     public static Set<String> getAlwaysAllowedSystemPackages(Context ctx) {
         Set<String> safe = new HashSet<>();
         safe.add(ctx.getPackageName());
@@ -96,17 +219,29 @@ public final class UsageTracker {
         safe.add("com.android.incallui");
         safe.add("com.android.server.telecom");
         safe.add("com.android.dialer");
-        safe.add("com.android.contacts");
-        safe.add("com.huawei.systemmanager");
-        try {
-            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
-                    safe.add(info.getPackageName());
-                }
-            }
-        } catch (Throwable ignored) {}
+        safe.addAll(getEnabledInputMethodPackages(ctx));
         return safe;
+    }
+
+    public static boolean isProtectedSystemOrEscapePackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        return PROTECTED_ESCAPE_PACKAGES.contains(pkg);
+    }
+
+    public static boolean isInstallerPackage(String pkg) {
+        return pkg != null && INSTALLER_PACKAGES.contains(pkg);
+    }
+
+    public static boolean isPhoneCallPackage(String pkg) {
+        return pkg != null && (pkg.contains("incallui")
+                || pkg.contains("telecom")
+                || pkg.contains("dialer")
+                || "com.android.phone".equals(pkg));
+    }
+
+    public static boolean isSafeUtilitySystemPackage(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        return getAlwaysAllowedSystemPackages(ctx).contains(pkg);
     }
 
     public static Set<String> getOtherLauncherPackages(Context ctx) {
@@ -168,12 +303,13 @@ public final class UsageTracker {
         List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
         Map<String, String> seen = new HashMap<>();
         String selfPkg = ctx.getPackageName();
+        Set<String> otherLaunchers = getOtherLauncherPackages(ctx);
 
         for (ResolveInfo ri : resolved) {
             if (ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
             if (pkg == null || pkg.equals(selfPkg) || seen.containsKey(pkg)) continue;
-            if ("com.android.settings".equals(pkg)) continue;
+            if (isProtectedSystemOrEscapePackage(pkg) || otherLaunchers.contains(pkg)) continue;
             CharSequence lbl = ri.loadLabel(pm);
             seen.put(pkg, lbl != null ? lbl.toString() : pkg);
         }
@@ -247,30 +383,47 @@ public final class UsageTracker {
         return "app";
     }
 
+    private static volatile String cachedFgPkg = "";
+
     public static String getForegroundPackage(Context ctx) {
         if (!hasUsageAccess(ctx)) return "";
         try {
             UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
             if (usm == null) return "";
             long now = System.currentTimeMillis();
-            UsageEvents events = usm.queryEvents(now - 6 * 3600000L, now);
-            if (events == null) return "";
-            UsageEvents.Event ev = new UsageEvents.Event();
-            String lastPkg = "";
-            while (events.hasNextEvent()) {
-                events.getNextEvent(ev);
-                int t = ev.getEventType();
-                if (t == UsageEvents.Event.MOVE_TO_FOREGROUND
-                        || (Build.VERSION.SDK_INT >= 29 && t == UsageEvents.Event.ACTIVITY_RESUMED)) {
-                    if (ev.getPackageName() != null) lastPkg = ev.getPackageName();
-                } else if (t == 16) { // UsageEvents.Event.SCREEN_NON_INTERACTIVE
-                    lastPkg = "";
-                }
+            String res = queryLastForeground(usm, now - 120000L, now);
+            if (!res.isEmpty()) {
+                cachedFgPkg = res;
+                return res;
             }
-            return lastPkg;
+            if (!cachedFgPkg.isEmpty()) {
+                return cachedFgPkg;
+            }
+            res = queryLastForeground(usm, now - 2 * 3600000L, now);
+            cachedFgPkg = res;
+            return res;
         } catch (Throwable e) {
             return "";
         }
+    }
+
+    private static String queryLastForeground(UsageStatsManager usm, long begin, long end) {
+        UsageEvents events = usm.queryEvents(begin, end);
+        if (events == null) return "";
+        UsageEvents.Event ev = new UsageEvents.Event();
+        String lastPkg = "";
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev);
+            int t = ev.getEventType();
+            if (t == UsageEvents.Event.MOVE_TO_FOREGROUND
+                    || (Build.VERSION.SDK_INT >= 29 && t == UsageEvents.Event.ACTIVITY_RESUMED)) {
+                if (ev.getPackageName() != null) lastPkg = ev.getPackageName();
+            } else if (t == 16) { // UsageEvents.Event.SCREEN_NON_INTERACTIVE
+                lastPkg = "";
+                cachedFgPkg = "";
+            }
+        }
+        return lastPkg;
     }
 
     public static List<SessionItem> collectRecentSessions(Context ctx, int limit) {

@@ -6,13 +6,28 @@ const REQUEST_TTL_MS = 15 * 60 * 1000;
 const PHONE_RELEASE_INFO = typeof LATEST_PHONE_RELEASE !== "undefined"
   ? LATEST_PHONE_RELEASE
   : {
-      versionCode: 6,
-      versionName: "3.5",
+      versionCode: 7,
+      versionName: "3.6",
       sizeBytes: 0,
       sha256: "",
-      apkUrl: "https://tv.tqd.me/phone.apk?v=6",
-      releaseNotes: "Tự động cập nhật OTA trong app"
+      apkUrl: "https://tv.tqd.me/phone.apk?v=7",
+      releaseNotes: "Khiên Chống Thoát Kiosk đa lớp & tự động cập nhật OTA"
     };
+
+const TABLET_RELEASE_INFO = typeof LATEST_TABLET_RELEASE !== "undefined"
+  ? LATEST_TABLET_RELEASE
+  : {
+      versionCode: 6,
+      versionName: "3.6",
+      sizeBytes: 0,
+      sha256: "",
+      apkUrl: "https://tv.tqd.me/tablet.apk?v=6",
+      releaseNotes: "Giao diện Tablet-First, Khiên Chống Thoát Kiosk đa lớp & tự động cập nhật OTA"
+    };
+
+function getReleaseInfoForDeviceType(deviceType) {
+  return deviceType === "tablet" ? TABLET_RELEASE_INFO : PHONE_RELEASE_INFO;
+}
 
 const PLAN_META = {
   "30d": { days: 30, maxDevices: 5, label: "Gói 1 Tháng (30 ngày)" },
@@ -79,6 +94,60 @@ function sanitizeRecentActivity(arr) {
     out.push({ pkg, label, category, startedAt, durationSec });
   }
   return out;
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function sanitizeKioskHealth(raw, prevRaw, bodyCanInstallUpdates, prevCanInstallUpdates) {
+  const prev = prevRaw && typeof prevRaw === "object" ? prevRaw : null;
+  if (!raw || typeof raw !== "object") {
+    if (!prev) return null;
+    return {
+      ...prev,
+      canInstallUpdates: typeof bodyCanInstallUpdates === "boolean"
+        ? bodyCanInstallUpdates
+        : (typeof prev.canInstallUpdates === "boolean" ? prev.canInstallUpdates : !!prevCanInstallUpdates)
+    };
+  }
+  const isDeviceOwner = typeof raw.isDeviceOwner === "boolean" ? raw.isDeviceOwner : !!(prev && prev.isDeviceOwner);
+  const isDeviceAdmin = isDeviceOwner || (typeof raw.isDeviceAdmin === "boolean" ? raw.isDeviceAdmin : !!(prev && prev.isDeviceAdmin));
+  const hasAccessibility = typeof raw.hasAccessibility === "boolean" ? raw.hasAccessibility : !!(prev && prev.hasAccessibility);
+  const isDefaultHome = typeof raw.isDefaultHome === "boolean" ? raw.isDefaultHome : !!(prev && prev.isDefaultHome);
+  const hasUsageAccess = typeof raw.hasUsageAccess === "boolean" ? raw.hasUsageAccess : !!(prev && prev.hasUsageAccess);
+  const hasOverlay = typeof raw.hasOverlay === "boolean" ? raw.hasOverlay : !!(prev && prev.hasOverlay);
+  const canInstallUpdates = typeof raw.canInstallUpdates === "boolean"
+    ? raw.canInstallUpdates
+    : (typeof bodyCanInstallUpdates === "boolean" ? bodyCanInstallUpdates : !!(prev ? prev.canInstallUpdates : prevCanInstallUpdates));
+
+  const rawTier = Number(raw.kioskTier);
+  const computedTier = isDeviceOwner ? 3 : (hasAccessibility && (isDeviceAdmin || isDefaultHome) ? 2 : 1);
+  const kioskTier = Number.isFinite(rawTier) && rawTier >= 1 && rawTier <= 3 ? Math.round(rawTier) : computedTier;
+
+  const escapeAttemptsToday = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(raw.escapeAttemptsToday ?? (prev ? prev.escapeAttemptsToday : 0)) || 0))
+  );
+  const lastEscapeAttempt = String(raw.lastEscapeAttempt ?? (prev ? prev.lastEscapeAttempt : "") ?? "").trim().slice(0, 120);
+  const lastEscapeAt = Math.max(0, Math.round(Number(raw.lastEscapeAt ?? (prev ? prev.lastEscapeAt : 0)) || 0));
+
+  return {
+    kioskTier,
+    isDeviceOwner,
+    isDeviceAdmin,
+    hasAccessibility,
+    isDefaultHome,
+    hasUsageAccess,
+    hasOverlay,
+    canInstallUpdates,
+    escapeAttemptsToday,
+    lastEscapeAttempt,
+    lastEscapeAt
+  };
 }
 
 async function purgeExpiredPendingRequests(db, now = Date.now()) {
@@ -638,10 +707,16 @@ export default {
       });
     }
     if (path === "/api/app/latest") {
-      return jsonResp({ ok: true, release: PHONE_RELEASE_INFO });
+      return jsonResp({ ok: true, release: PHONE_RELEASE_INFO, phone: PHONE_RELEASE_INFO, tablet: TABLET_RELEASE_INFO });
     }
     if (path === "/tablet.apk" || path === "/apk" || path === "/tqd-tablet-guard.apk" || path === "/download/guard.apk") {
-      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tablet-guard.apk", 302);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          "Location": "https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tablet-guard.apk",
+          "Cache-Control": "no-store"
+        }
+      });
     }
     if (path === "/tv.apk" || path === "/tqd-tv-launcher.apk" || path === "/download/tv-launcher.apk") {
       return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tv-launcher-android6.apk", 302);
@@ -797,7 +872,11 @@ export default {
             user: sanitizeUser(sess.row),
             subscription: computeSubscription(sess.row, now),
             devices,
-            latestRelease: PHONE_RELEASE_INFO
+            latestRelease: PHONE_RELEASE_INFO,
+            latestReleases: {
+              phone: PHONE_RELEASE_INFO,
+              tablet: TABLET_RELEASE_INFO
+            }
           });
         }
 
@@ -1271,6 +1350,51 @@ export default {
             nextRemainingSec = Math.max(0, (Number(row.daily_limit_min ?? 120) - usedTodayMin) * 60);
           }
 
+          let ownerRow = null;
+          let ownerName = "";
+          let ownerAvatar = "";
+          let subscriptionActive = false;
+          let subscriptionStatus = "unpaired";
+          if (row.owner_user_id) {
+            ownerRow = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(row.owner_user_id).first();
+            if (ownerRow) {
+              ownerName = ownerRow.display_name || "Bố Mẹ";
+              ownerAvatar = ownerRow.avatar || "";
+              const sub = computeSubscription(ownerRow, now);
+              subscriptionActive = sub.active;
+              subscriptionStatus = sub.status;
+            }
+          }
+
+          const nextKioskHealth = sanitizeKioskHealth(
+            body.kioskHealth,
+            prevRuntime.kioskHealth,
+            body.canInstallUpdates,
+            prevRuntime.canInstallUpdates
+          );
+          let lastTamperAlertAt = Number(prevRuntime.lastTamperAlertAt || 0);
+          let lastTamperAlertCount = Number(prevRuntime.lastTamperAlertCount || 0);
+          if (nextKioskHealth && ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
+            const curEscapes = Number(nextKioskHealth.escapeAttemptsToday || 0);
+            const prevEscapes = Number((prevRuntime.kioskHealth && prevRuntime.kioskHealth.escapeAttemptsToday) || 0);
+            const baseline = (curEscapes < prevEscapes || curEscapes < lastTamperAlertCount) ? 0 : lastTamperAlertCount;
+            if (curEscapes > 0 && (curEscapes - baseline) >= 3 && (now - lastTamperAlertAt) >= 600000) {
+              const devTitle = escapeHtml(row.child_name ? `${row.child_name} (${row.device_name})` : row.device_name);
+              const attemptLine = nextKioskHealth.lastEscapeAttempt
+                ? `• Thao tác gần nhất: <code>${escapeHtml(nextKioskHealth.lastEscapeAttempt)}</code>`
+                : "";
+              const tamperMsg = [
+                `🚨 <b>Cảnh báo vượt rào Kiosk trên ${devTitle}</b>`,
+                `• Số lần thử thoát hôm nay: <b>${curEscapes}</b> lần`,
+                attemptLine,
+                `👉 Kiểm tra trạng thái Khiên Chống Thoát tại <a href="https://tv.tqd.me">tv.tqd.me</a>.`
+              ].filter(Boolean).join("\n");
+              await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, tamperMsg);
+              lastTamperAlertAt = now;
+              lastTamperAlertCount = curEscapes;
+            }
+          }
+
           const nextRuntime = {
             remainingSec: nextRemainingSec,
             usedActiveMin: typeof body.usedActiveMin === "number" ? Math.max(0, Math.round(body.usedActiveMin)) : Number(prevRuntime.usedActiveMin || 0),
@@ -1287,6 +1411,8 @@ export default {
             bonusTodayMin: typeof body.bonusTodayMin === "number" ? body.bonusTodayMin : Number(prevRuntime.bonusTodayMin || 0),
             parentMode: typeof body.parentMode === "boolean" ? body.parentMode : !!prevRuntime.parentMode,
             installedApps: Array.isArray(body.installedApps) ? body.installedApps.slice(0, 80) : (prevRuntime.installedApps || []),
+            ...(nextKioskHealth ? { kioskHealth: nextKioskHealth } : {}),
+            ...(lastTamperAlertAt > 0 ? { lastTamperAlertAt, lastTamperAlertCount } : {}),
             syncedAt: now
           };
 
@@ -1322,21 +1448,6 @@ export default {
 
           await purgeExpiredPendingRequests(db, now);
 
-          let ownerName = "";
-          let ownerAvatar = "";
-          let subscriptionActive = false;
-          let subscriptionStatus = "unpaired";
-          if (row.owner_user_id) {
-            const ownerRow = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(row.owner_user_id).first();
-            if (ownerRow) {
-              ownerName = ownerRow.display_name || "Bố Mẹ";
-              ownerAvatar = ownerRow.avatar || "";
-              const sub = computeSubscription(ownerRow, now);
-              subscriptionActive = sub.active;
-              subscriptionStatus = sub.status;
-            }
-          }
-
           const latestReq = await db.prepare(
             "SELECT id, request_type AS requestType, requested_minutes AS requestedMinutes, status, granted_minutes AS grantedMinutes, parent_note AS parentNote, created_at AS createdAt, resolved_at AS resolvedAt FROM access_requests WHERE device_id = ?1 ORDER BY id DESC LIMIT 1"
           ).bind(deviceId).first();
@@ -1358,7 +1469,7 @@ export default {
             policy: mergePolicy(row.policy_json),
             subscriptionActive,
             subscriptionStatus,
-            latestRelease: PHONE_RELEASE_INFO,
+            latestRelease: getReleaseInfoForDeviceType(row.device_type),
             commands: pendingCmds.map(c => ({
               id: c.id,
               commandType: c.commandType,
@@ -1617,18 +1728,19 @@ export default {
           let updatedRemainingSec = curRem;
 
           if (commandType === "update_app") {
+            const targetRelease = getReleaseInfoForDeviceType(devRow.device_type);
             payloadToQueue = {
-              versionCode: PHONE_RELEASE_INFO.versionCode,
-              versionName: PHONE_RELEASE_INFO.versionName,
-              apkUrl: PHONE_RELEASE_INFO.apkUrl,
-              sha256: PHONE_RELEASE_INFO.sha256,
+              versionCode: targetRelease.versionCode,
+              versionName: targetRelease.versionName,
+              apkUrl: targetRelease.apkUrl,
+              sha256: targetRelease.sha256,
               forcePrompt: true
             };
             rt.updateStatus = "queued";
             await db.prepare("UPDATE devices SET runtime_json = ?1 WHERE device_id = ?2")
               .bind(JSON.stringify(rt), deviceId).run();
             const cmdId = await enqueueCommand(db, deviceId, commandType, payloadToQueue);
-            return jsonResp({ ok: true, commandId: cmdId, latestRelease: PHONE_RELEASE_INFO });
+            return jsonResp({ ok: true, commandId: cmdId, latestRelease: targetRelease });
           } else if (commandType === "set_remaining_time") {
             const mins = Math.max(0, Math.min(720, parseInt(String(rawPayload.minutes ?? "0"), 10) || 0));
             updatedRemainingSec = mins * 60;

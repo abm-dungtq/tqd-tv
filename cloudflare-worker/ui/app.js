@@ -13,7 +13,126 @@ let rewardsList = [];
 let lastPendingCount = 0;
 let lastSeenReqSig = "";
 let floatingHideTimer = null;
-let latestPhoneRelease = null;
+let latestReleases = { phone: null, tablet: null };
+let activeOemGuideId = "samsung";
+
+const OWN_KIOSK_PACKAGES = new Set(["com.tqd.kidsphone", "com.gathin.tabletguard"]);
+
+function getReleaseKeyForDevice(dev) {
+  return dev && dev.deviceType === "tablet" ? "tablet" : "phone";
+}
+
+function getLatestReleaseForDevice(dev) {
+  return latestReleases[getReleaseKeyForDevice(dev)] || null;
+}
+
+function applyReleaseBundle(data) {
+  if (!data || typeof data !== "object") return;
+  if (data.latestReleases && typeof data.latestReleases === "object") {
+    if (data.latestReleases.phone) latestReleases.phone = data.latestReleases.phone;
+    if (data.latestReleases.tablet) latestReleases.tablet = data.latestReleases.tablet;
+  }
+  if (data.phone) latestReleases.phone = data.phone;
+  if (data.tablet) latestReleases.tablet = data.tablet;
+  if (data.release && !data.phone) latestReleases.phone = data.release;
+  if (data.latestRelease && !data.latestReleases) latestReleases.phone = data.latestRelease;
+}
+
+const OEM_KIOSK_GUIDES = [
+  {
+    id: "samsung",
+    label: "Samsung",
+    title: "Samsung Galaxy / Tab (One UI)",
+    steps: [
+      "Đặt TQD KidGuard làm Màn hình chính mặc định (Cài đặt → Ứng dụng → Ứng dụng mặc định → Màn hình chính).",
+      "Pin & Chạy nền: Cài đặt → Chăm sóc pin & thiết bị → Pin → Giới hạn sử dụng nền → Thêm TQD KidGuard vào 'Ứng dụng không bao giờ ngủ'.",
+      "Android 13+ cài file APK ngoài: mở Cài đặt → Ứng dụng → TQD KidGuard → bấm nút 3 chấm góc trên → 'Cho phép cài đặt bị hạn chế' trước khi bật Trợ năng (Cài đặt → Hỗ trợ → Ứng dụng đã cài đặt).",
+      "Tắt Edge Panel / Taskbar & DeX (Tính năng nâng cao → Bảng cạnh / Phòng thí nghiệm) hoặc bật Device Owner (Cấp 3) để khóa cứng toàn bộ."
+    ],
+    packages: "Gói hệ thống chặn: com.samsung.android.lool, com.samsung.android.forest, com.samsung.android.packageinstaller, com.sec.android.app.launcher, com.sec.android.app.desktoplauncher, com.samsung.android.app.appsedge, com.samsung.android.app.cocktailbarservice, com.sec.android.app.myfiles"
+  },
+  {
+    id: "xiaomi",
+    label: "Xiaomi",
+    title: "Xiaomi / Redmi / POCO (MIUI & HyperOS)",
+    steps: [
+      "Bắt buộc bật Tự khởi chạy (Autostart): Bảo mật (Security) → Quản lý ứng dụng → TQD KidGuard → Tự khởi chạy = BẬT.",
+      "Tắt tiết kiệm pin: Thông tin ứng dụng → Tiết kiệm pin → Chọn 'Không hạn chế' (No restrictions), và khóa app trong màn Đa nhiệm (nhấn giữ thẻ → biểu tượng Ổ khóa).",
+      "Bật thêm quyền 'Hiển thị cửa sổ bật lên khi chạy trong nền' và 'Cửa sổ nổi' để màn khóa hiện lên ngay lập tức.",
+      "ADB Device Owner trên MIUI/HyperOS: bật cả 'Gỡ lỗi USB (Cài đặt bảo mật)' trong Tùy chọn nhà phát triển và tạm đăng xuất Mi Account / Google."
+    ],
+    packages: "Gói hệ thống chặn: com.miui.securitycenter, com.lbe.security.miui, com.miui.powerkeeper, com.miui.cleanmaster, com.xiaomi.misettings, com.miui.securitycore, com.miui.home, com.mi.android.globallauncher, com.miui.packageinstaller, com.xiaomi.market"
+  },
+  {
+    id: "oppo",
+    label: "OPPO / Realme",
+    title: "OPPO / Realme / OnePlus (ColorOS)",
+    steps: [
+      "Bật Tự khởi chạy & Chạy nền: Cài đặt → Quản lý ứng dụng → TQD KidGuard → Mức sử dụng pin → Cho phép hoạt động nền & Cho phép tự khởi chạy.",
+      "Khóa ứng dụng trong Đa nhiệm (kéo nhẹ thẻ ứng dụng xuống hoặc bấm menu 3 chấm → Khóa) và tắt Thanh bên thông minh (Smart Sidebar).",
+      "Đặt Home mặc định & bật Trợ năng: Cài đặt bổ sung → Trợ năng → Ứng dụng đã tải xuống → TQD KidGuard (Android 13+ bật 'Cho phép cài đặt bị hạn chế' nếu bị mờ).",
+      "ADB Device Owner trên ColorOS: bật 'Tắt giám sát quyền' (Disable permission monitoring) ở cuối Tùy chọn nhà phát triển."
+    ],
+    packages: "Gói hệ thống chặn: com.coloros.safecenter, com.oplus.safecenter, com.coloros.securitypermission, com.oplus.securitypermission, com.oppo.launcher, com.coloros.smartsidebar, com.oplus.smartsidebar, com.oplus.appdetail, com.coloros.packageinstaller, com.heytap.market"
+  },
+  {
+    id: "vivo",
+    label: "Vivo",
+    title: "Vivo / iQOO (FuntouchOS / OriginOS)",
+    steps: [
+      "Cấp quyền Tự khởi chạy: iManager → Quản lý ứng dụng → Tự khởi chạy → Bật TQD KidGuard.",
+      "Cài đặt → Pin → Mức tiêu thụ năng lượng nền → TQD KidGuard → Chọn 'Cho phép mức tiêu thụ nền cao' + bật Hiển thị khi chạy nền.",
+      "Đặt Home mặc định trong iManager / Cài đặt → Ứng dụng → Ứng dụng mặc định (Vivo có thể yêu cầu xác nhận PIN hệ thống khi đổi Home).",
+      "Bật Trợ năng + Quản trị thiết bị; với máy dùng cố định cho con nên chạy ADB Device Owner để khóa luôn Safe Mode."
+    ],
+    packages: "Gói hệ thống chặn: com.iqoo.secure, com.vivo.permissionmanager, com.bbk.launcher2, com.android.launcher3, com.vivo.appstore, com.android.packageinstaller"
+  },
+  {
+    id: "huawei",
+    label: "Huawei",
+    title: "Huawei / Honor (EMUI / HarmonyOS)",
+    steps: [
+      "Chống PowerGenie giết ngầm (bắt buộc): Cài đặt → Pin → Khởi chạy ứng dụng (App launch) → TQD KidGuard → Tắt 'Quản lý tự động', bật thủ công cả 3 (Tự khởi chạy, Khởi chạy liên kết, Chạy nền).",
+      "Đặt Màn hình chính mặc định: Cài đặt → Ứng dụng → Ứng dụng mặc định → Trình khởi chạy → TQD KidGuard.",
+      "Bật Trợ năng (Cài đặt → Tính năng hỗ trợ → Trợ năng → Dịch vụ đã cài đặt → TQD KidGuard) để chặn tức thì <50ms bảng Điều khiển/Cài đặt (vốn ẩn được lớp phủ thường).",
+      "ADB Device Owner: đăng xuất tạm Huawei ID & tài khoản Google trước khi chạy dpm set-device-owner."
+    ],
+    packages: "Gói hệ thống chặn: com.huawei.systemmanager, com.huawei.android.launcher, com.huawei.controlcenter, com.huawei.hwdockbar, com.huawei.ohos.hiwindow, com.huawei.ohos.famanager, com.huawei.android.internal.app, com.huawei.filemanager, com.huawei.privatespace, com.huawei.parentcontrol, com.huawei.appmarket"
+  },
+  {
+    id: "fire",
+    label: "Fire HD",
+    title: "Amazon Fire HD Tablet (Fire OS)",
+    steps: [
+      "FireLauncher thường chặn đổi Home mặc định theo cách thông thường — bắt buộc bật Trợ năng (<50ms) + Hiển thị nổi hoặc chạy ADB Device Owner.",
+      "Cài APK qua trình duyệt Silk / Files (bật 'Apps from Unknown Sources' trong Cài đặt → Security & Privacy).",
+      "Chạy lệnh ./install-tablet.sh --device-owner để bật Lock Task Mode, vô hiệu hóa FireLauncher và chặn Amazon Appstore / Cài đặt."
+    ],
+    packages: "Gói hệ thống chặn: com.amazon.firelauncher, com.amazon.settings, com.amazon.venezia, com.amazon.cloud9, com.amazon.tahoe, com.amazon.dee.app"
+  },
+  {
+    id: "lenovo",
+    label: "Lenovo",
+    title: "Lenovo Tab (Android / ZUI)",
+    steps: [
+      "Đặt TQD Tablet Guard làm Màn hình chính mặc định trong Cài đặt → Ứng dụng → Ứng dụng mặc định → Ứng dụng màn hình chính.",
+      "Tắt Tối ưu hóa pin (Battery Optimization → Don't optimize) cho TQD Tablet Guard để dịch vụ bảo vệ chạy ổn định.",
+      "Với dòng có Thanh tác vụ / Chế độ năng suất (Productivity Mode): tắt Taskbar hoặc bật Device Owner Lock Task để ẩn hoàn toàn nút thoát và cửa sổ nổi."
+    ],
+    packages: "Gói hệ thống chặn: com.tblenovo.launcher, com.zui.launcher, com.zui.safecenter, com.android.settings, com.google.android.packageinstaller, com.google.android.permissioncontroller"
+  },
+  {
+    id: "pixel",
+    label: "Pixel / Stock",
+    title: "Google Pixel / Android Thuần (AOSP)",
+    steps: [
+      "Đặt Màn hình chính mặc định, cấp Usage Access, Overlay và Trợ năng + Device Admin trực tiếp từ giao diện TQD KidGuard.",
+      "Trên Android 13+: nếu nút Trợ năng bị mờ 'Cài đặt bị hạn chế', mở Cài đặt → Ứng dụng → TQD KidGuard → menu 3 chấm góc phải → 'Cho phép cài đặt bị hạn chế'.",
+      "Chạy ADB Device Owner để bật Lock Task Mode (khóa cứng thanh thông báo, Đa nhiệm và chặn Safe Mode)."
+    ],
+    packages: "Gói hệ thống chặn: com.google.android.apps.nexuslauncher, com.android.launcher3, com.android.settings, com.google.android.packageinstaller, com.google.android.permissioncontroller, com.google.android.apps.wellbeing"
+  }
+];
 
 const CAT_META = {
   game: { icon: "🎮", label: "Game" },
@@ -542,15 +661,21 @@ function renderActiveDeviceState() {
   const updBanner = document.getElementById("appUpdateBanner");
   const updText = document.getElementById("appUpdateText");
   const updBtn = document.getElementById("appUpdateBtn");
-  const dlTag = document.getElementById("dlPhoneVerTag");
-  if (dlTag && latestPhoneRelease && latestPhoneRelease.versionName) {
-    dlTag.textContent = "v" + latestPhoneRelease.versionName;
+  const dlPhoneTag = document.getElementById("dlPhoneVerTag");
+  if (dlPhoneTag && latestReleases.phone && latestReleases.phone.versionName) {
+    dlPhoneTag.textContent = "v" + latestReleases.phone.versionName;
+  }
+  const dlTabletTag = document.getElementById("dlTabletVerTag");
+  if (dlTabletTag && latestReleases.tablet && latestReleases.tablet.versionName) {
+    dlTabletTag.textContent = "v" + latestReleases.tablet.versionName;
   }
   if (verPill && updBanner && updText && updBtn) {
+    const rel = getLatestReleaseForDevice(dev);
+    const apkShortUrl = dev.deviceType === "tablet" ? "https://tv.tqd.me/tablet.apk" : "https://tv.tqd.me/phone.apk";
     const devVerCode = Number(rt.appVersionCode || 0);
     const devVerName = rt.appVersionName || (devVerCode ? ("#" + devVerCode) : "");
-    const relCode = latestPhoneRelease ? Number(latestPhoneRelease.versionCode || 0) : 0;
-    const relName = latestPhoneRelease ? (latestPhoneRelease.versionName || "") : "";
+    const relCode = rel ? Number(rel.versionCode || 0) : 0;
+    const relName = rel ? (rel.versionName || "") : "";
     const updSt = rt.updateStatus || "";
 
     if (isTv) {
@@ -592,7 +717,7 @@ function renderActiveDeviceState() {
       updBtn.className = "btn ghost sm";
       updBtn.disabled = false;
       updBtn.textContent = "📋 Copy link v" + relName;
-      updBtn.onclick = () => copyText("https://tv.tqd.me/phone.apk");
+      updBtn.onclick = () => copyText(apkShortUrl);
     }
   }
 
@@ -635,7 +760,7 @@ function renderActiveDeviceState() {
       liveName.textContent = curLbl || "Giao diện Bố Mẹ";
       liveMeta.textContent = "Đang tạm thoát Chế độ Trẻ em";
       if (liveBlkBtn) liveBlkBtn.classList.add("hidden");
-    } else if (curPkg && curPkg !== "com.tqd.kidsphone") {
+    } else if (curPkg && !OWN_KIOSK_PACKAGES.has(curPkg)) {
       liveBadge.className = "pill ok";
       liveBadge.innerHTML = '<span class="live-pulse"></span>Đang dùng';
       liveEmoji.textContent = cat.icon;
@@ -702,11 +827,178 @@ function renderActiveDeviceState() {
   }
 
   document.getElementById("tvControlsWrap").classList.toggle("hidden", !isTv);
+  renderKioskShield(dev, isTv);
   if (typeof st.vol === "number") {
     document.getElementById("tvVolBadge").textContent = st.muted ? "🔇 Tắt tiếng" : ("🔊 " + st.vol + "/" + (st.max || 50));
     const sl = document.getElementById("tvVolSlider");
     if (sl) { sl.max = st.max || 50; sl.value = st.vol; }
   }
+}
+
+function setKioskPillState(elId, active, label) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.className = active ? "pill ok" : "pill";
+  el.textContent = (active ? "✅ " : "⚪ ") + label;
+}
+
+function renderKioskShield(dev, isTv) {
+  const card = document.getElementById("kioskShieldCard");
+  if (!card) return;
+  card.classList.toggle("hidden", !!isTv);
+  if (isTv) return;
+
+  const rt = (dev && dev.runtime) || {};
+  const kh = rt.kioskHealth && typeof rt.kioskHealth === "object" ? rt.kioskHealth : null;
+  const isDefaultHome = !!(kh && kh.isDefaultHome);
+  const hasAccessibility = !!(kh && kh.hasAccessibility);
+  const isDeviceAdmin = !!(kh && (kh.isDeviceAdmin || kh.isDeviceOwner));
+  const isDeviceOwner = !!(kh && kh.isDeviceOwner);
+  const hasUsageAccess = !!(kh && kh.hasUsageAccess);
+  const hasOverlay = !!(kh && kh.hasOverlay);
+
+  const layers = [isDefaultHome, hasAccessibility, isDeviceAdmin, isDeviceOwner, hasUsageAccess, hasOverlay];
+  const score = layers.filter(Boolean).length;
+
+  const tierBadge = document.getElementById("kioskTierBadge");
+  const scoreText = document.getElementById("kioskScoreText");
+  const scoreHint = document.getElementById("kioskScoreHint");
+  const scoreBar = document.getElementById("kioskScoreBar");
+
+  if (tierBadge) {
+    if (!kh) {
+      tierBadge.className = "pill warn";
+      tierBadge.textContent = "⏳ Chờ đồng bộ v3.6+";
+    } else if (Number(kh.kioskTier) === 3 || isDeviceOwner) {
+      tierBadge.className = "pill ok";
+      tierBadge.textContent = "🔒 Cấp 3 — Tuyệt đối (Device Owner)";
+    } else if (Number(kh.kioskTier) === 2 || (hasAccessibility && (isDeviceAdmin || isDefaultHome))) {
+      tierBadge.className = "pill info";
+      tierBadge.textContent = "🛡️ Cấp 2 — Nâng cao";
+    } else {
+      tierBadge.className = "pill warn";
+      tierBadge.textContent = "⚠️ Cấp 1 — Cơ bản";
+    }
+  }
+
+  if (scoreText) scoreText.textContent = score + "/6 lớp";
+  if (scoreHint) {
+    if (!kh) {
+      scoreHint.textContent = "Cập nhật máy con lên v3.6 để báo cáo 6 lớp khiên chống thoát.";
+    } else if (score === 6) {
+      scoreHint.textContent = "Tất cả 6 lớp khiên bảo vệ đã bật tối đa!";
+    } else if (isDeviceOwner) {
+      scoreHint.textContent = "Device Owner đang khóa cứng (" + score + "/6 lớp).";
+    } else if (hasAccessibility && isDeviceAdmin) {
+      scoreHint.textContent = "Đang chặn thoát <50ms. Có thể bật thêm Device Owner qua ADB.";
+    } else {
+      scoreHint.textContent = "Nên bật Trợ năng + Chống gỡ (hoặc Device Owner) trên máy con.";
+    }
+  }
+  if (scoreBar) {
+    scoreBar.style.width = Math.round((score / 6) * 100) + "%";
+    scoreBar.className = "progress-fill" + (score >= 5 ? "" : (score >= 3 ? " warn" : " danger"));
+  }
+
+  setKioskPillState("kioskPillHome", isDefaultHome, "Home mặc định");
+  setKioskPillState("kioskPillA11y", hasAccessibility, "Chặn tức thì");
+  setKioskPillState("kioskPillAdmin", isDeviceAdmin, "Chống gỡ app");
+  setKioskPillState("kioskPillOwner", isDeviceOwner, "Device Owner");
+  setKioskPillState("kioskPillUsage", hasUsageAccess, "Thống kê app");
+  setKioskPillState("kioskPillOverlay", hasOverlay, "Hiển thị nổi");
+
+  const tamperAlert = document.getElementById("kioskTamperAlert");
+  const tamperTitle = document.getElementById("kioskTamperTitle");
+  const tamperSub = document.getElementById("kioskTamperSub");
+  const escapes = kh ? Number(kh.escapeAttemptsToday || 0) : 0;
+  if (tamperAlert && tamperTitle && tamperSub) {
+    if (escapes > 0) {
+      tamperAlert.classList.remove("hidden");
+      tamperTitle.textContent = "🚨 Phát hiện " + escapes + " lần thử thoát Kiosk hôm nay!";
+      const attemptName = kh.lastEscapeAttempt ? ("Gần nhất: " + kh.lastEscapeAttempt) : "Đã chặn quay lại Màn hình Trẻ em";
+      const timeStr = kh.lastEscapeAt ? (" • Lúc " + fmtHourMin(kh.lastEscapeAt)) : "";
+      tamperSub.textContent = attemptName + timeStr;
+    } else {
+      tamperAlert.classList.add("hidden");
+    }
+  }
+}
+
+function detectOemFromModel(model) {
+  const m = String(model || "").toLowerCase();
+  if (/samsung|sm-/.test(m)) return "samsung";
+  if (/xiaomi|redmi|poco|mi /.test(m)) return "xiaomi";
+  if (/oppo|realme|oneplus|cph|rmx/.test(m)) return "oppo";
+  if (/vivo|iqoo/.test(m)) return "vivo";
+  if (/huawei|honor|clt-|emui/.test(m)) return "huawei";
+  if (/amazon|kindle|kf/.test(m)) return "fire";
+  if (/lenovo|tb-/.test(m)) return "lenovo";
+  return "samsung";
+}
+
+function renderOemGuideModal() {
+  const strip = document.getElementById("oemTabStrip");
+  const detail = document.getElementById("oemDetailBox");
+  if (!strip || !detail) return;
+  strip.innerHTML = "";
+  let selected = OEM_KIOSK_GUIDES.find(o => o.id === activeOemGuideId) || OEM_KIOSK_GUIDES[0];
+
+  OEM_KIOSK_GUIDES.forEach(o => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "oem-chip" + (o.id === selected.id ? " active" : "");
+    btn.textContent = o.label;
+    btn.onclick = () => selectOemGuide(o.id);
+    strip.appendChild(btn);
+  });
+
+  detail.innerHTML = "";
+  const titleEl = document.createElement("div");
+  titleEl.className = "oem-detail-title";
+  titleEl.textContent = selected.title;
+  detail.appendChild(titleEl);
+
+  const ol = document.createElement("ol");
+  ol.className = "oem-step-list";
+  selected.steps.forEach(s => {
+    const li = document.createElement("li");
+    li.textContent = s;
+    ol.appendChild(li);
+  });
+  detail.appendChild(ol);
+
+  const pkgEl = document.createElement("div");
+  pkgEl.className = "oem-pkg-note";
+  pkgEl.textContent = selected.packages;
+  detail.appendChild(pkgEl);
+
+  const dev = getActiveDevice();
+  const scriptEl = document.getElementById("adbCmdScript");
+  if (scriptEl) {
+    scriptEl.textContent = (dev && dev.deviceType === "tablet")
+      ? "./install-tablet.sh --device-owner"
+      : "./scripts/enable-device-owner.sh";
+  }
+}
+
+function selectOemGuide(oemId) {
+  activeOemGuideId = oemId;
+  renderOemGuideModal();
+}
+
+function openKioskOemModal() {
+  const dev = getActiveDevice();
+  if (dev && dev.model) {
+    activeOemGuideId = detectOemFromModel(dev.model);
+  }
+  renderOemGuideModal();
+  const modal = document.getElementById("kioskOemModal");
+  if (modal) modal.classList.add("open");
+}
+
+function closeKioskOemModal() {
+  const modal = document.getElementById("kioskOemModal");
+  if (modal) modal.classList.remove("open");
 }
 
 function isAppBlockedForDevice(dev, pkg) {
@@ -793,7 +1085,7 @@ async function triggerRemoteAppUpdate() {
     showToast("⚠️ " + (data && data.error ? data.error : "Không thể gửi lệnh cập nhật"));
     return;
   }
-  if (data.latestRelease) latestPhoneRelease = data.latestRelease;
+  if (data.latestRelease) latestReleases[getReleaseKeyForDevice(dev)] = data.latestRelease;
   dev.runtime = { ...(dev.runtime || {}), updateStatus: "queued" };
   renderActiveDeviceState();
   showToast("⬆️ Đã gửi lệnh tự động cập nhật xuống máy con!");
@@ -807,7 +1099,7 @@ async function quickBlockCurrentApp() {
 
 async function quickToggleBlockApp(pkg, label) {
   const dev = getActiveDevice();
-  if (!dev || !pkg || pkg === "com.tqd.kidsphone") return;
+  if (!dev || !pkg || OWN_KIOSK_PACKAGES.has(pkg)) return;
   hap(18);
   const pol = { ...(dev.policy || {}) };
   const blocked = new Set(pol.blockedPackages || []);
@@ -2300,10 +2592,10 @@ async function enterApp() {
   if ("Notification" in window && Notification.permission === "default") {
     try { Notification.requestPermission().catch(() => {}); } catch (_) {}
   }
-  if (!latestPhoneRelease) {
+  if (!latestReleases.phone || !latestReleases.tablet) {
     apiFetch("/api/app/latest").then(({ data }) => {
-      if (data && data.ok && data.release) {
-        latestPhoneRelease = data.release;
+      if (data && data.ok) {
+        applyReleaseBundle(data);
         renderActiveDeviceState();
       }
     });
@@ -2337,7 +2629,7 @@ async function pollLoop() {
     currentUser = data.user;
     currentSub = data.subscription;
     userDevices = data.devices || [];
-    if (data.latestRelease) latestPhoneRelease = data.latestRelease;
+    applyReleaseBundle(data);
     renderHeaderUser();
     renderSubscriptionUi();
     renderDeviceStrip();
@@ -2361,7 +2653,7 @@ async function init() {
   currentUser = data.user;
   currentSub = data.subscription;
   userDevices = data.devices || [];
-  if (data.latestRelease) latestPhoneRelease = data.latestRelease;
+  applyReleaseBundle(data);
   enterApp();
 }
 

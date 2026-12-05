@@ -281,6 +281,38 @@
           </div>
         </div>
 
+        <!-- KIOSK SHIELD CARD -->
+        <div id="kioskShieldCard" class="card">
+          <div class="sec-title">
+            <span>🛡️ Bảo Vệ Chống Thoát (Kiosk Shield)</span>
+            <span id="kioskTierBadge" class="pill warn">⚠️ Cấp 1 — Cơ bản</span>
+          </div>
+          <div class="shield-score-row">
+            <div class="shield-score-meta">
+              <span id="kioskScoreText" class="shield-score-val">0/6 lớp</span>
+              <span id="kioskScoreHint" class="muted">Đang kiểm tra trạng thái bảo vệ...</span>
+            </div>
+            <div class="progress-track" style="height:7px;margin-top:6px">
+              <div id="kioskScoreBar" class="progress-fill warn" style="width:0%"></div>
+            </div>
+          </div>
+          <div id="kioskLayersGrid" class="shield-pills-grid">
+            <span id="kioskPillHome" class="pill">⚪ Home mặc định</span>
+            <span id="kioskPillA11y" class="pill">⚪ Chặn tức thì</span>
+            <span id="kioskPillAdmin" class="pill">⚪ Chống gỡ app</span>
+            <span id="kioskPillOwner" class="pill">⚪ Device Owner</span>
+            <span id="kioskPillUsage" class="pill">⚪ Thống kê app</span>
+            <span id="kioskPillOverlay" class="pill">⚪ Hiển thị nổi</span>
+          </div>
+          <div id="kioskTamperAlert" class="shield-tamper-alert hidden">
+            <div id="kioskTamperTitle" class="shield-tamper-title">🚨 Cảnh báo vượt rào Kiosk</div>
+            <div id="kioskTamperSub" class="muted"></div>
+          </div>
+          <button type="button" class="btn primary full sm" style="margin-top:10px" onclick="openKioskOemModal()">
+            📖 Hướng Dẫn Khóa Cứng Theo Hãng
+          </button>
+        </div>
+
         <!-- Message & Timer Card -->
         <div class="card warn-card">
           <div class="sec-title" style="color:#fde68a">💌 Gửi Lời Nhắn &amp; Hẹn Giờ Khóa</div>
@@ -681,8 +713,8 @@
           <span>📥 Tải &amp; Cài Lên Máy Khác (Không Cần Cáp)</span>
           <button type="button" class="btn sm ghost" onclick="copyText('https://tv.tqd.me/phone.apk')">📋 Copy link APK</button>
         </div>
-        <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại trẻ em <b id="dlPhoneVerTag">v3.5</b> — hỗ trợ tự động cập nhật)</span></span><span>⬇️</span></a>
-        <a class="dl-link" href="/tablet.apk"><span>📱 TQD Tablet Guard.apk <span class="muted">(Máy tính bảng)</span></span><span>⬇️</span></a>
+        <a class="dl-link" href="/phone.apk"><span>📲 TQD KidGuard Phone.apk <span class="muted">(Điện thoại trẻ em <b id="dlPhoneVerTag">v3.6</b> — hỗ trợ tự động cập nhật)</span></span><span>⬇️</span></a>
+        <a class="dl-link" href="/tablet.apk"><span>📱 TQD Tablet Guard.apk <span class="muted">(Máy tính bảng <b id="dlTabletVerTag">v3.6</b> — hỗ trợ tự động cập nhật)</span></span><span>⬇️</span></a>
         <a class="dl-link" href="/tv.apk"><span>📺 TQD TV Launcher.apk <span class="muted">(Android TV)</span></span><span>⬇️</span></a>
         <div class="muted" style="margin-top:10px;line-height:1.5;background:rgba(7,11,20,0.55);padding:9px 11px;border-radius:11px;border:1px solid var(--border)">
           <b>📲 4 bước cài lên điện thoại của con hoặc người thân:</b><br>
@@ -918,6 +950,54 @@
     </div>
     <div class="muted" style="margin-bottom:10px">Các yêu cầu quá 15 phút chưa xử lý sẽ tự động ẩn &amp; xóa sạch.</div>
     <div id="inboxModalList"><div class="muted">Hiện không có yêu cầu nào đang chờ duyệt.</div></div>
+  </div>
+</div>
+
+<!-- MODAL: OEM KIOSK HARDENING GUIDE -->
+<div id="kioskOemModal" class="modal-backdrop" onclick="if(event.target===this)closeKioskOemModal()">
+  <div class="modal-box modal-box-lg">
+    <div class="sec-title">
+      <span>📖 Hướng Dẫn Khóa Cứng Theo Hãng</span>
+      <button type="button" class="btn sm danger" onclick="closeKioskOemModal()">✕</button>
+    </div>
+    <div class="muted" style="margin-bottom:10px">
+      Chọn đúng hãng máy của con để thiết lập chống tắt ngầm, bật 6 lớp bảo vệ và chạy lệnh <b>Device Owner (Cấp 3)</b> qua ADB.
+    </div>
+    <div style="background:rgba(7,11,20,0.55);border:1px solid var(--border);border-radius:12px;padding:8px 10px;margin-bottom:10px;font-size:11.5px;line-height:1.45;color:#cbd5e1">
+      <div><b>⚠️ Cấp 1 (Cơ bản):</b> Home mặc định + Thống kê + Hiển thị nổi (có thể bị kéo thanh thông báo hoặc Settings ẩn lớp phủ).</div>
+      <div><b>🛡️ Cấp 2 (Nâng cao):</b> Thêm <b>Trợ năng &lt;50ms</b> + <b>Device Admin</b> — đá văng Settings/Installer/ControlCenter tức thì &amp; chống gỡ app (vẫn có thể vào Safe Mode nếu không bật Cấp 3).</div>
+      <div><b>🔒 Cấp 3 (Device Owner):</b> Khóa cứng SystemUI (Lock Task), vô hiệu hóa Safe Mode, cấm gỡ app &amp; cài OTA im lặng.</div>
+    </div>
+    <div id="oemTabStrip" class="oem-chips"></div>
+    <div id="oemDetailBox" class="oem-detail-box"></div>
+    <div class="oem-adb-box">
+      <div class="oem-adb-head">💻 Lệnh ADB Bật Device Owner (Cấp 3 — Tuyệt đối)</div>
+      <div class="muted" style="margin-bottom:8px;line-height:1.45">
+        ⚠️ <b>Lưu ý quan trọng:</b> Tạm gỡ hết tài khoản Google / tài khoản hãng (Mi/Samsung/Huawei ID) trên máy con trước khi chạy lệnh (có thể đăng nhập lại sau), bật <b>Gỡ lỗi USB</b>, rồi chạy lệnh tương ứng:
+      </div>
+      <div class="adb-cmd-row">
+        <div style="min-width:0;flex:1">
+          <div class="adb-cmd-lbl">📲 Điện thoại (TQD KidGuard Phone):</div>
+          <code id="adbCmdPhone" class="adb-cmd-code">adb shell dpm set-device-owner com.tqd.kidsphone/.KidDeviceAdminReceiver</code>
+        </div>
+        <button type="button" class="btn sm primary" onclick="copyText(document.getElementById('adbCmdPhone').textContent)">📋 Copy</button>
+      </div>
+      <div class="adb-cmd-row">
+        <div style="min-width:0;flex:1">
+          <div class="adb-cmd-lbl">📱 Máy tính bảng (TQD Tablet Guard):</div>
+          <code id="adbCmdTablet" class="adb-cmd-code">adb shell dpm set-device-owner com.gathin.tabletguard/.TabletDeviceAdminReceiver</code>
+        </div>
+        <button type="button" class="btn sm primary" onclick="copyText(document.getElementById('adbCmdTablet').textContent)">📋 Copy</button>
+      </div>
+      <div class="adb-cmd-row">
+        <div style="min-width:0;flex:1">
+          <div class="adb-cmd-lbl">🛠️ Script cài nhanh (Linux/macOS):</div>
+          <code id="adbCmdScript" class="adb-cmd-code">./scripts/enable-device-owner.sh</code>
+        </div>
+        <button type="button" class="btn sm ghost" onclick="copyText(document.getElementById('adbCmdScript').textContent)">📋 Copy</button>
+      </div>
+    </div>
+    <button type="button" class="btn ghost full" style="margin-top:10px" onclick="closeKioskOemModal()">Đóng</button>
   </div>
 </div>
 

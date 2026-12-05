@@ -61,6 +61,8 @@ public final class LockOverlayManager {
     private GradientDrawable bannerBg;
     private final Runnable hideBannerTask = this::hideBanner;
 
+    private View statusShieldView;
+
     public LockOverlayManager(Context ctx, DeviceStore store, Listener listener) {
         this.ctx = ctx.getApplicationContext();
         this.store = store;
@@ -76,6 +78,13 @@ public final class LockOverlayManager {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    private boolean isHardDeviceLocked() {
+        if (store.isManualLocked()) return true;
+        long now = System.currentTimeMillis();
+        if (now < store.getTempUnlockUntilMs()) return false;
+        return store.isCurrentlyBedtime() || store.getRemainingSec() <= 0;
     }
 
     public boolean isLockVisible() {
@@ -108,7 +117,8 @@ public final class LockOverlayManager {
             LinearLayout root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setGravity(Gravity.CENTER_HORIZONTAL);
-            root.setPadding(dp(20), dp(34), dp(20), dp(26));
+            int topPad = Math.max(dp(34), getStatusBarHeightPx() + dp(10));
+            root.setPadding(dp(20), topPad, dp(20), dp(26));
             scroll.addView(root, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -264,7 +274,9 @@ public final class LockOverlayManager {
                 Intent i = new Intent(ctx, MainActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 ctx.startActivity(i);
-                hideLock();
+                if (!isHardDeviceLocked()) {
+                    hideLock();
+                }
             });
             LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             b1Lp.rightMargin = dp(5);
@@ -291,10 +303,15 @@ public final class LockOverlayManager {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     overlayType(),
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_FULLSCREEN,
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.CENTER;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            applyImmersiveFlags(scroll);
             try {
                 wm.addView(scroll, lp);
                 lockView = scroll;
@@ -364,12 +381,11 @@ public final class LockOverlayManager {
             store.setManualLocked(false, "");
             store.setCountdownEndMs(0L);
             store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
-            boolean switchToParent = "com.android.settings".equals(activeBlockedPkg)
-                    || "com.google.android.packageinstaller".equals(activeBlockedPkg)
-                    || "com.android.packageinstaller".equals(activeBlockedPkg)
+            boolean switchToParent = UsageTracker.isProtectedSystemOrEscapePackage(activeBlockedPkg)
                     || UsageTracker.getOtherLauncherPackages(ctx).contains(activeBlockedPkg);
             if (switchToParent) {
                 store.setParentMode(true);
+                store.setSettingsBypassUntilMs(System.currentTimeMillis() + 120000L);
             }
             hideLock();
             if (listener != null) listener.onPinUnlocked();
@@ -522,6 +538,69 @@ public final class LockOverlayManager {
                 bannerView = null;
             }
         });
+    }
+
+    public void showStatusBarShield() {
+        mainHandler.post(() -> {
+            if (!UsageTracker.canDrawOverlays(ctx) || wm == null || statusShieldView != null) return;
+            View strip = new View(ctx);
+            strip.setBackgroundColor(Color.TRANSPARENT);
+            strip.setClickable(true);
+            strip.setOnTouchListener((v, ev) -> true);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    getStatusBarHeightPx(),
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = 0;
+            lp.y = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            try {
+                wm.addView(strip, lp);
+                statusShieldView = strip;
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void hideStatusBarShield() {
+        mainHandler.post(() -> {
+            if (statusShieldView != null && wm != null) {
+                try { wm.removeView(statusShieldView); } catch (Throwable ignored) {}
+                statusShieldView = null;
+            }
+        });
+    }
+
+    private int getStatusBarHeightPx() {
+        try {
+            int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+            int h = resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : 0;
+            if (h <= 0) h = dp(24);
+            return Math.min(h, dp(48));
+        } catch (Throwable ignored) {
+            return dp(24);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void applyImmersiveFlags(View view) {
+        if (view == null) return;
+        view.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        );
     }
 
     private LinearLayout makeCard(String fillHex, String strokeHex) {

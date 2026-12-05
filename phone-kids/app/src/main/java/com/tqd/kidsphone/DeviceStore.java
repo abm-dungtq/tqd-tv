@@ -237,6 +237,47 @@ public final class DeviceStore {
         }
     }
 
+    private void ensureEscapeDay() {
+        String today = todayKey();
+        String savedDay = sp.getString("escape_day_key", "");
+        if (!today.equals(savedDay)) {
+            sp.edit()
+                    .putString("escape_day_key", today)
+                    .putInt("escape_attempts_today", 0)
+                    .putString("last_escape_attempt", "")
+                    .putLong("last_escape_at", 0L)
+                    .apply();
+        }
+    }
+
+    public int getEscapeAttemptsToday() {
+        ensureEscapeDay();
+        return Math.max(0, sp.getInt("escape_attempts_today", 0));
+    }
+
+    public String getLastEscapeAttempt() {
+        ensureEscapeDay();
+        return sp.getString("last_escape_attempt", "");
+    }
+
+    public long getLastEscapeAtMs() {
+        ensureEscapeDay();
+        return Math.max(0L, sp.getLong("last_escape_at", 0L));
+    }
+
+    public synchronized void recordEscapeAttempt(String target) {
+        ensureEscapeDay();
+        int next = Math.max(0, sp.getInt("escape_attempts_today", 0)) + 1;
+        String clean = target != null ? target.trim() : "";
+        if (clean.length() > 120) clean = clean.substring(0, 120);
+        sp.edit()
+                .putString("escape_day_key", todayKey())
+                .putInt("escape_attempts_today", next)
+                .putString("last_escape_attempt", clean)
+                .putLong("last_escape_at", System.currentTimeMillis())
+                .apply();
+    }
+
     public boolean isManualLocked() { return sp.getBoolean("manual_locked", false); }
     public String getLockReason() { return sp.getString("lock_reason", ""); }
     public void setManualLocked(boolean locked, String reason) {
