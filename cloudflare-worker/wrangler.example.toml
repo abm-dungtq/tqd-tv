@@ -1,0 +1,18 @@
+# Self-host template for Cloudflare Worker + D1.
+# Copy or adapt into `cloudflare-worker/wrangler.toml` with YOUR OWN Cloudflare D1 ID and domain.
+# Never commit personal API tokens or Cloudflare Account IDs into this file.
+
+name = "my-kidguard-cloud"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+# Option A: Use a custom domain you own on Cloudflare (uncomment and set your hostname):
+# routes = [
+#   { pattern = "kids.example.com", custom_domain = true }
+# ]
+# Option B: Leave `routes` commented/omitted to use Cloudflare's free `*.workers.dev` URL.
+
+[[d1_databases]]
+binding = "tqd_parental_db"
+database_name = "tqd-parental-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
