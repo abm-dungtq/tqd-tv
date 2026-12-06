@@ -15,4 +15,17 @@ node_modules/
 apks/*.apk
 apks/*.idsig
 
+# Secrets, credentials & signing keys
+.env
+.env.*
+.dev.vars
+wrangler.local.toml
+*.keystore
+*.jks
+*.p12
+*.key
+*.pem
+!launcher/app/src/main/assets/*.pem
+*.log
+
 
