@@ -1,41 +1,52 @@
-# TQD-TV & TQD KidGuard v4.0 — Hệ Sinh Thái Quản Lý Thiết Bị Gia Đình (Phone • Tablet • Smart TV • Cloud)
+# TQD-TV & TQD KidGuard v4.0 — Hệ Sinh Thái Quản Lý Thiết Bị Gia Đình (Phone • Tablet • Smart TV)
 
 [![GitHub Repo](https://img.shields.io/badge/GitHub-Public_Source-blue?logo=github)](https://github.com/abm-dungtq/tqd-tv)
 [![Agent Ready](https://img.shields.io/badge/AI_Agent-Self_Host_Ready-success)](AGENTS.md)
-[![Cloudflare Workers + D1](https://img.shields.io/badge/Backend-Cloudflare_Workers_%2B_D1-F38020?logo=cloudflare)](cloudflare-worker/)
+[![Docker / Node.js 22+](https://img.shields.io/badge/Self_Host-Docker_%7C_Node.js_22%2B_SQLite-2496ED?logo=docker)](server/node-server.mjs)
+[![Cloudflare Workers + D1](https://img.shields.io/badge/Serverless-Cloudflare_Workers_%2B_D1-F38020?logo=cloudflare)](cloudflare-worker/)
 
-**`TQD-TV & TQD KidGuard`** là bộ mã nguồn mở quản lý thiết bị gia đình toàn diện gồm **Điện thoại trẻ em tự giác (`phone-kids` v4.0)**, **Máy tính bảng (`launcher/tablet` v3.8)**, **Smart TV Launcher 5 icon (`launcher/app`)** và **Bảng điều khiển Phụ huynh 4 tab chạy trên Cloudflare Workers + D1 (`cloudflare-worker`)**.
+**`TQD-TV & TQD KidGuard`** là bộ mã nguồn mở quản lý thiết bị gia đình toàn diện gồm **Điện thoại trẻ em tự giác (`phone-kids` v4.0)**, **Máy tính bảng (`launcher/tablet` v3.8)**, **Smart TV Launcher 5 icon (`launcher/app`)** và **Backend + Web Phụ huynh 4 tab** (chạy được cả trên **Docker / Node.js 22+ + SQLite cục bộ** lẫn **Cloudflare Workers + D1**).
 
-> [!TIP]
-> **Dùng chính AI Agent của bạn để tự cài đặt hệ thống riêng miễn phí!** Repo đã chuẩn bị sẵn [`AGENTS.md`](AGENTS.md) và các file cấu hình mẫu. Bạn chỉ cần fork repo và dán prompt bên dưới cho AI Agent (Antigravity, Claude Code, Cursor, Codex, Windsurf...) để nó tự tạo Cloudflare D1, tự build APK trỏ về tên miền của bạn, ký bằng keystore riêng và cài lên điện thoại của con.
+---
+
+## 🌐 Tự Chọn Nơi Triển Khai — Không Bắt Buộc Cloudflare!
+
+Người dùng hoàn toàn chủ động chọn hạ tầng mình thích (không khóa cứng vào bất kỳ nhà cung cấp nào):
+
+| Phương án | Chạy ở đâu | Cơ sở dữ liệu & OTA | Phù hợp với ai |
+| :--- | :--- | :--- | :--- |
+| **1. Self-Host Docker / Node.js 22+** *(Không cần Cloudflare)* | VPS, Mini PC, Synology/TrueNAS NAS, Raspberry Pi, **Railway, Render, Fly.io, Coolify, Dokploy, Cloud Run** | **SQLite cục bộ** (`./data/tqd-parental.db`, zero npm dependencies), phục vụ APK trực tiếp từ `releases/` | Ai muốn tự chủ 100% dữ liệu tại nhà / VPS riêng / PaaS quen thuộc |
+| **2. Serverless Cloudflare Workers + D1** | Cloudflare Edge (Free tier) | Cloudflare **D1 (`tqd-parental-db`)** + redirect APK từ GitHub fork của bạn | Ai không muốn thuê/bật server 24/7 |
+| **3. Không cần Backend Cloud** | Smart TV Wi-Fi nội bộ (`:8686`) hoặc trỏ APK vào server sẵn có | Điều khiển TV qua LAN tại nhà (`http://<IP-TV>:8686`) | Ai chỉ cần launcher & remote TV nội bộ |
 
 ---
 
 ## 🤖 Tự Setup Hệ Thống Riêng Bằng AI Agent Trong 5 Phút
 
-### Bước 1: Fork repo này về GitHub của bạn
-Bấm **Fork** [`abm-dungtq/tqd-tv`](https://github.com/abm-dungtq/tqd-tv) (hoặc `git clone`), đảm bảo máy tính đã cài **Node.js 20+**, **JDK 17**, **Android SDK + ADB** và đăng nhập tài khoản Cloudflare miễn phí qua `npx wrangler login`.
+### Bước 1: Fork hoặc Clone repo này
+Bấm **Fork** [`abm-dungtq/tqd-tv`](https://github.com/abm-dungtq/tqd-tv) (hoặc `git clone`), chọn sẵn nơi bạn muốn host (Docker/VPS/Railway/Render/máy nhà **hoặc** Cloudflare).
 
-### Bước 2: Copy Prompt sau và dán cho AI Agent của bạn
+### Bước 2: Copy Prompt sau và dán cho AI Agent của bạn (Antigravity, Claude Code, Cursor, Codex...)
 
 ```text
-Đọc kỹ AGENTS.md, README.md và docs/HUONG-DAN-SU-DUNG-TQD-KIDGUARD.md rồi tự triển khai toàn bộ hệ thống TQD KidGuard cho riêng tôi:
-1. Tạo Cloudflare D1 database mới (`tqd-parental-db`), cập nhật `cloudflare-worker/wrangler.toml`, `build-worker.mjs`, `src/api.js`, `phone-kids/.../ApiClient.java` (và `launcher/tablet/.../ApiClient.java` nếu cần) sang domain/workers.dev của tôi và GitHub fork của tôi.
-2. Tạo một release keystore Android 25 năm ở THƯ MỤC NGOÀI REPO, ghi `phone-kids/keystore.properties` (đã gitignore) — tuyệt đối không commit và không in mật khẩu ra màn hình/log.
-3. Build release APK `phone-kids`, copy vào `releases/tqd-kids-phone.apk`, chạy `build-worker.mjs` và `test-api.mjs` (đảm bảo 17/17 test PASS).
-4. Quét secret trước khi commit, push code lên GitHub fork của tôi trước, rồi `wrangler deploy` và kiểm tra đủ 4 endpoint health.
-5. Nếu điện thoại con đang cắm ADB, cài APK mới + cấp đầy đủ quyền v4.0 (kể cả Notification Access, CALL_PHONE, CAMERA) và hướng dẫn tôi tạo tài khoản Admin đầu tiên trên web + cấu hình Telegram duyệt ảnh trong phần Cài đặt Web.
+Đọc kỹ AGENTS.md, README.md và docs/HUONG-DAN-SU-DUNG-TQD-KIDGUARD.md rồi tự triển khai toàn bộ hệ thống TQD KidGuard cho riêng tôi theo lựa chọn hosting bên dưới:
+1. KHÔNG ép dùng Cloudflare nếu tôi chọn tự host Docker / Node.js / VPS / PaaS (dùng server/node-server.mjs hoặc Dockerfile + docker-compose.yml với SQLite cục bộ). Nếu tôi chọn Cloudflare, hãy tạo D1 mới theo cloudflare-worker/wrangler.example.toml và đặt [vars] PUBLIC_BASE_URL + GITHUB_RAW_BASE.
+2. Cập nhật BASE_URL trong phone-kids/.../ApiClient.java (và launcher/tablet nếu dùng) về tên miền của tôi.
+3. Tạo release keystore Android 25 năm ở THƯ MỤC NGOÀI REPO, ghi vào phone-kids/keystore.properties (đã gitignore) — tuyệt đối không commit và không in mật khẩu ra màn hình/log.
+4. Build release APK `phone-kids`, copy vào `releases/tqd-kids-phone.apk`, chạy `build-worker.mjs`, `server/test-node-server.mjs` và `cloudflare-worker/test-api.mjs` (đảm bảo tất cả test PASS).
+5. Quét secret trước khi commit, deploy server theo phương án tôi chọn, kiểm tra 4 endpoint health, rồi cài APK lên điện thoại qua ADB + cấp đủ quyền v4.0 (gồm Notification Access, CALL_PHONE, CAMERA). Hướng dẫn tôi tạo tài khoản Admin đầu tiên trên web và nhập Telegram Bot Token trong phần Cài đặt Web.
 
-Thông tin của tôi:
-- Tên miền / URL Cloudflare Workers mong muốn: <NHẬP DOMAIN HOẶC ĐỂ TRỐNG ĐỂ DÙNG *.workers.dev>
-- GitHub fork của tôi: <OWNER/REPO>
+Lựa chọn của tôi:
+- Nơi deploy backend: <ĐIỀN: Docker / VPS / Railway / Render / Fly.io / Máy tính nhà / Cloudflare>
+- Tên miền HTTPS của tôi: <VÍ DỤ: https://kids.tenmien.com hoặc https://my-app.up.railway.app>
+- GitHub fork của tôi (nếu có): <OWNER/REPO>
 ```
 
-### Danh sách file Agent sẽ tùy biến khi Self-Host (Xem chi tiết trong [`AGENTS.md`](AGENTS.md))
-- [`cloudflare-worker/wrangler.example.toml`](cloudflare-worker/wrangler.example.toml) → tạo `cloudflare-worker/wrangler.toml` với `database_id` và domain riêng.
-- [`phone-kids/keystore.properties.example`](phone-kids/keystore.properties.example) → tạo `phone-kids/keystore.properties` (gitignored) trỏ tới `.jks` lưu ngoài repo.
-- [`cloudflare-worker/build-worker.mjs`](cloudflare-worker/build-worker.mjs) & [`cloudflare-worker/src/api.js`](cloudflare-worker/src/api.js) → đổi link OTA GitHub Raw + webhook Telegram về domain của bạn.
-- [`phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java`](phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java) → đổi `BASE_URL` sang backend của bạn.
+### Danh sách file Agent sẽ dùng khi Self-Host (Xem chi tiết trong [`AGENTS.md`](AGENTS.md))
+- **Node.js / Docker Server:** [`server/node-server.mjs`](server/node-server.mjs), [`Dockerfile`](Dockerfile), [`docker-compose.yml`](docker-compose.yml) (đọc `PUBLIC_BASE_URL`, `DB_PATH`, `PORT`, không cần npm install).
+- **Cloudflare Server (tùy chọn):** [`cloudflare-worker/wrangler.example.toml`](cloudflare-worker/wrangler.example.toml) → cấu hình `database_id` và `[vars]` `PUBLIC_BASE_URL`, `GITHUB_RAW_BASE`.
+- **Android Keystore cố định:** [`phone-kids/keystore.properties.example`](phone-kids/keystore.properties.example) → tạo `phone-kids/keystore.properties` (gitignored) trỏ tới `.jks` lưu ngoài repo.
+- **App Endpoint:** [`phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java`](phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java) → đổi `BASE_URL` sang backend của bạn.
 
 ---
 
@@ -130,17 +141,27 @@ TQD-TV/
 
 > Chi tiết từng bước cho cả Windows PowerShell 5.1 lẫn Linux/macOS xem trong [`AGENTS.md`](AGENTS.md).
 
-### A. Backend Cloudflare Worker + D1 (`cloudflare-worker/`)
+### A. Backend Self-Host trên Docker / Node.js 22+ (VPS, Mini PC, NAS, Railway, Render...)
+```bash
+# Cách 1: Chạy trực tiếp bằng Node.js 22+ (zero npm dependencies, SQLite tự động tại ./data/)
+PORT=8787 PUBLIC_BASE_URL=https://<YOUR_DOMAIN> node server/node-server.mjs
+
+# Cách 2: Chạy bằng Docker Compose
+PUBLIC_BASE_URL=https://<YOUR_DOMAIN> docker compose up -d --build
+```
+
+### B. Hoặc Backend Serverless trên Cloudflare Workers + D1 (`cloudflare-worker/`)
 ```bash
 node cloudflare-worker/build-worker.mjs          # Đóng gói worker.js & releases/version.json
-node cloudflare-worker/test-api.mjs              # Chạy 17 nhóm test E2E (phải PASS 17/17)
+node server/test-node-server.mjs                 # Test backend Node.js + SQLite
+node cloudflare-worker/test-api.mjs              # Chạy 17 nhóm test E2E Worker + D1
 cd cloudflare-worker
 npx wrangler d1 execute tqd-parental-db --remote --file=schema.sql  # Lần đầu tạo DB mới
-npx wrangler deploy                              # Đẩy lên production
+npx wrangler deploy                              # Đẩy lên Cloudflare
 ```
-**Kiểm tra Health sau Deploy:** `GET /` (`200`), `GET /api/app/latest` (`200`), `GET /phone.apk` (`200`, đúng `sizeBytes`), `GET /api/proofs/1/image` không token (`401`).
+**Kiểm tra Health sau Deploy (cho cả A & B):** `GET /` (`200`), `GET /api/app/latest` (`200`), `GET /phone.apk` (`200`, đúng `sizeBytes`), `GET /api/proofs/1/image` không token (`401`).
 
-### B. Android KidGuard Phone (`phone-kids/`)
+### C. Android KidGuard Phone (`phone-kids/`)
 ```bash
 cd phone-kids
 ./gradlew assembleRelease                        # Windows dùng GradleWrapperMain với JDK 17

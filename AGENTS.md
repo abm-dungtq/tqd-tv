@@ -1,6 +1,6 @@
-# AGENTS.md — Self-Hosting & Deployment Playbook for User AI Agents
+# AGENTS.md — Self-Hosting & Multi-Platform Deployment Playbook for User AI Agents
 
-If a user forked or cloned this repository and asked you to set up **TQD KidGuard / TQD-TV** on their own Cloudflare account and Android devices, follow this exact playbook.
+If a user forked or cloned this repository and asked you to set up **TQD KidGuard / TQD-TV** on **their own infrastructure** (Docker, Node.js on VPS/Home Server/NAS/Raspberry Pi, Railway, Render, Fly.io, Coolify, Cloud Run, **OR** Cloudflare Workers + D1, **OR** LAN/Existing Server), follow this exact playbook. Never force Cloudflare if the user prefers self-hosting elsewhere.
 
 > [!CAUTION]
 > **Secret & Key Hygiene:** NEVER commit, print, or echo API tokens, Telegram bot tokens, Chat IDs, Cloudflare Account IDs, keystore passwords, `phone-kids/keystore.properties`, or `.jks`/`.keystore` files in Git commits, terminal output, or documentation.
@@ -10,7 +10,8 @@ If a user forked or cloned this repository and asked you to set up **TQD KidGuar
 ## 1. Prerequisites to Verify First
 
 Check what tools exist on the user's machine before editing:
-- **Node.js 20+** and **Wrangler CLI** (`npx wrangler --version`, authenticated via `npx wrangler login` or CI env `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`).
+- **For Option 1 (Node.js / Docker Self-Host):** Node.js 22+ (with built-in `node:sqlite`) and/or Docker (`docker compose`). Zero Cloudflare account or npm dependencies required.
+- **For Option 2 (Cloudflare Workers + D1):** Node.js 20+ and **Wrangler CLI** (`npx wrangler --version`, authenticated via `npx wrangler login` or CI env `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`).
 - **JDK 17** (`JAVA_HOME` + `keytool`) and **Android SDK** (Build-Tools / Platform `android-34` + `adb`).
 - **Git** (`git` & optional `gh` CLI).
 - **Windows PowerShell 5.1 caveats:** Never chain commands with `&&` or `||` (use `;` and check `$LASTEXITCODE`). Keep ADB authorization stable by starting a persistent daemon (`adb.exe nodaemon server`) if short-lived commands drop the RSA prompt.
@@ -20,37 +21,53 @@ Check what tools exist on the user's machine before editing:
 ## 2. Inputs to Collect from the User Before Editing
 
 Ask only for what isn't already known:
-1. **Backend public URL (`<YOUR_DOMAIN>`):** Either a custom Cloudflare domain (e.g. `kids.yourdomain.com`) OR a free Cloudflare Workers subdomain (`<worker-name>.<subdomain>.workers.dev`).
-2. **User's GitHub fork (`<YOUR_OWNER>/<YOUR_REPO>`):** Needed so OTA redirects (`/phone.apk`, `/tablet.apk`, `/tv.apk`) pull the user's own signed APKs from GitHub Raw.
-3. **Target Android devices:** Phone (`phone-kids/`), Tablet (`launcher/tablet/`), and/or Smart TV (`launcher/app/`), plus USB/Wi-Fi ADB access if you will install directly.
-4. **Optional Telegram approval bot:** Instruct the user to enter their Telegram Bot Token & Chat ID **only inside the deployed Web UI (`📊 Thống kê → Cài đặt Telegram`)** — never store them in files or code.
+1. **Hosting choice (USER CHOICE — never force Cloudflare):**
+   - **Option 1 — Self-Host Node.js 22+ / Docker (`server/node-server.mjs`, `Dockerfile`, `docker-compose.yml`):** Best for VPS, Mini PC, Synology/TrueNAS NAS, Raspberry Pi, Railway, Render, Fly.io, Coolify, Dokploy, or Google Cloud Run. Uses local SQLite (`./data/tqd-parental.db`) and serves APKs directly from `releases/`. Note: Android 9+ enforces HTTPS for `ApiClient.BASE_URL` unless the user puts Caddy/Nginx/Cloudflare Tunnel/Tailscale Funnel/PaaS HTTPS in front of port `8787` (or explicitly adds `android:usesCleartextTraffic="true"` for trusted home LAN only).
+   - **Option 2 — Cloudflare Workers + D1:** Serverless free tier using `cloudflare-worker/wrangler.toml`.
+   - **Option 3 — No Backend / Existing Server / Local TV Only:** Build/install APKs pointing to an existing backend URL, or use Smart TV Launcher's local Wi-Fi remote (`http://<TV-IP>:8686`).
+2. **Backend public URL (`<YOUR_DOMAIN>`):** e.g. `https://kids.yourdomain.com`, PaaS URL (`https://yourapp.up.railway.app`), or `https://<worker>.<subdomain>.workers.dev`.
+3. **User's GitHub fork (`<YOUR_OWNER>/<YOUR_REPO>`):** Optional for Option 1 (since Node/Docker serves `releases/*.apk` directly from disk!), required for Option 2 OTA redirects (`/phone.apk`, `/tablet.apk`, `/tv.apk`).
+4. **Target Android devices:** Phone (`phone-kids/`), Tablet (`launcher/tablet/`), and/or Smart TV (`launcher/app/`), plus USB/Wi-Fi ADB access if you will install directly.
+5. **Optional Telegram approval bot:** Instruct the user to enter their Telegram Bot Token & Chat ID **only inside the deployed Web UI (`📊 Thống kê → Cài đặt Telegram`)** — never store them in files or code.
 
 ---
 
-## 3. Exact Customization Map for a Self-Hosted Fork
+## 3. Exact Customization Map for a Self-Hosted Instance
 
-Update **these 5 places** cleanly (replace upstream URLs/IDs with the user's own values):
+Update **these clean places** depending on the chosen hosting option:
 
-| File | What to Replace | Purpose |
-| :--- | :--- | :--- |
-| `cloudflare-worker/wrangler.toml` | Copy from `cloudflare-worker/wrangler.example.toml`: set unique `name`, new `database_id` from `wrangler d1 create`, and either set `routes` to user's custom domain or leave `routes` commented for `*.workers.dev`. | Binds Worker + user's own D1 database (`tqd_parental_db`). |
-| `cloudflare-worker/build-worker.mjs` | Line 47: update `apkUrl` base from `https://tv.tqd.me/` to `https://<YOUR_DOMAIN>/`. | Emits correct `apkUrl` into `releases/version.json` & `worker.js`. |
-| `cloudflare-worker/src/api.js` | 1) Fallback `apkUrl` constants (lines 13, 24)<br>2) Raw APK redirects `/phone.apk`, `/tablet.apk`, `/tv.apk` (lines 897, 909, 915) -> `https://raw.githubusercontent.com/<YOUR_OWNER>/<YOUR_REPO>/main/releases/...`<br>3) Telegram HTML links & `setWebhook` URL (lines 1583, 1757, 1785, 2142, 2236) -> `https://<YOUR_DOMAIN>` | Ensures OTA redirects, `/api/app/latest`, and Telegram callbacks point to the user's own fork/domain. *(Note: the **first** account registered on a fresh D1 DB automatically receives `role = 'admin'`; no username edit needed.)* |
-| `phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java` | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"`. | Points the Android Phone app to the user's Cloudflare backend. |
-| `launcher/tablet/src/main/java/com/gathin/tabletguard/ApiClient.java` | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"` *(if deploying Tablet Guard)*. | Points the Tablet app to the user's Cloudflare backend. |
+| File | Option 1 (Node/Docker/PaaS) | Option 2 (Cloudflare Workers + D1) | Purpose |
+| :--- | :--- | :--- | :--- |
+| `PUBLIC_BASE_URL` & `GITHUB_RAW_BASE` | Set env `PUBLIC_BASE_URL=https://<YOUR_DOMAIN>` in `docker-compose.yml` or PaaS env (or auto-detected from `X-Forwarded-Proto` + `Host`). | Copy `cloudflare-worker/wrangler.example.toml` -> `wrangler.toml`; set `name`, `database_id` from `wrangler d1 create`, optional `routes`, and `[vars]` `PUBLIC_BASE_URL` + `GITHUB_RAW_BASE`. *(No manual edits to `src/api.js` needed!)* | Sets Telegram webhook callback, `/api/app/latest` `apkUrl`, and APK redirects automatically. |
+| `cloudflare-worker/build-worker.mjs` | Optional (reads local APK SHA-256 into `worker.js` / `version.json`). | Same: run after updating APK so SHA-256 matches `releases/*.apk`. | Keeps `worker.js` & `version.json` in sync with signed APKs. |
+| `phone-kids/app/src/main/java/com/tqd/kidsphone/ApiClient.java` | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"`. | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"`. | Points the Android Phone app to the user's own backend. |
+| `launcher/tablet/src/main/java/com/gathin/tabletguard/ApiClient.java` | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"` *(if deploying Tablet Guard)*. | Line 22: change `BASE_URL` to `"https://<YOUR_DOMAIN>"`. | Points the Tablet app to the user's own backend. |
+
+*(Note: In both Option 1 SQLite and Option 2 D1, the **first** account registered on a fresh database automatically receives `role = 'admin'` — no hardcoded username edit needed.)*
 
 ---
 
 ## 4. End-to-End Automated Setup Sequence
 
-Execute these steps **in order** (notably, Git push of `releases/*.apk` must happen before or alongside `wrangler deploy` so `/phone.apk` matches `version.json` SHA-256):
+### Step A — Provision Backend Hosting (Pick Option 1 OR Option 2)
 
-### Step A — Provision Cloudflare D1 Database & Apply Schema
+#### Option 1: Docker / Node.js 22+ / VPS / Railway / Render / Fly.io (No Cloudflare needed)
+- **Docker Compose (VPS / Mini PC / NAS / Coolify / Dokploy):**
+  ```bash
+  PUBLIC_BASE_URL=https://<YOUR_DOMAIN> docker compose up -d --build
+  ```
+- **Bare Node.js 22+ (with reverse proxy Caddy/Nginx/Tailscale Funnel providing HTTPS):**
+  ```bash
+  PORT=8787 DB_PATH=./data/tqd-parental.db PUBLIC_BASE_URL=https://<YOUR_DOMAIN> node server/node-server.mjs
+  ```
+- SQLite database schema auto-initializes on first request and stores data in `./data/tqd-parental.db` (gitignored).
+
+#### Option 2: Cloudflare Workers + D1
 ```bash
 cd cloudflare-worker
 npx wrangler login
 npx wrangler d1 create tqd-parental-db
-# Copy the returned database_id into cloudflare-worker/wrangler.toml
+# Copy returned database_id + [vars] PUBLIC_BASE_URL / GITHUB_RAW_BASE into cloudflare-worker/wrangler.toml
 npx wrangler d1 execute tqd-parental-db --remote --file=schema.sql
 ```
 
@@ -81,12 +98,13 @@ A persistent keystore guarantees OTA auto-updates work seamlessly across machine
   ```
 - Confirm release signing via `keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk` (must NOT show `Android Debug`).
 
-### Step D — Bundle Worker & Run All 17 E2E Tests
+### Step D — Bundle & Run Both E2E Test Suites
 ```bash
 node cloudflare-worker/build-worker.mjs
+node server/test-node-server.mjs
 node cloudflare-worker/test-api.mjs
 ```
-Require exit code `0` (`ALL 17 END-TO-END WORKER + D1 TEST GROUPS PASSED!`) before continuing.
+Require exit code `0` (`ALL STANDALONE NODE + SQLITE E2E CHECKS PASSED!` & `ALL 17 END-TO-END WORKER + D1 TEST GROUPS PASSED!`) before continuing.
 
 ### Step E — Pre-Commit Secret Scan & Push to User's GitHub Fork
 Run this regex check against staged files before every commit:
@@ -97,11 +115,13 @@ git diff --cached --name-only -z --diff-filter=ACMR \
 ```
 Confirm zero secret hits, then commit and push `origin main`.
 
-### Step F — Deploy Cloudflare Worker & Verify 4 Live Health Checks
-```bash
-cd cloudflare-worker
-npx wrangler deploy
-```
+### Step F — Start / Deploy Chosen Backend & Verify 4 Live Health Checks
+- **Option 1 (Node/Docker/PaaS):** ensure your container/service is running with `PUBLIC_BASE_URL=https://<YOUR_DOMAIN>` (and HTTPS reverse proxy ready).
+- **Option 2 (Cloudflare):**
+  ```bash
+  cd cloudflare-worker
+  npx wrangler deploy
+  ```
 Verify **all 4 checks** against `https://<YOUR_DOMAIN>` before reporting `healthy`:
 1. `GET https://<YOUR_DOMAIN>/` → HTTP `200` (contains `tabRewards`).
 2. `GET https://<YOUR_DOMAIN>/api/app/latest` → HTTP `200` (`phone.versionCode == 9`, `sizeBytes` & `sha256` match `releases/version.json`).
