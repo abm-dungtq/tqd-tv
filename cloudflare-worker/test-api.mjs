@@ -8,6 +8,30 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.dirname(__dirname);
 const versionJson = JSON.parse(fs.readFileSync(path.join(rootDir, "releases", "version.json"), "utf8"));
+
+function resolveWranglerRunner() {
+  if (process.platform === "win32") {
+    const candidates = [
+      path.join(__dirname, "node_modules", "wrangler", "bin", "wrangler.js"),
+      path.join(process.env.APPDATA || "", "npm", "node_modules", "wrangler", "bin", "wrangler.js")
+    ];
+    for (const c of candidates) {
+      if (c && fs.existsSync(c)) {
+        return { cmd: process.execPath, prefix: [c] };
+      }
+    }
+  }
+  return { cmd: "wrangler", prefix: [] };
+}
+
+const WRANGLER = resolveWranglerRunner();
+
+function runWranglerSync(args) {
+  execFileSync(WRANGLER.cmd, [...WRANGLER.prefix, ...args], {
+    cwd: __dirname,
+    stdio: "inherit"
+  });
+}
 const PORT = 18787;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -38,17 +62,14 @@ async function waitForServer() {
 
 async function runTests() {
   console.log("==> Resetting local D1 state...");
-  execFileSync("wrangler", ["d1", "execute", "tqd_parental_db", "--local", "--file=schema.sql"], {
-    cwd: __dirname,
-    stdio: "inherit"
-  });
-  execFileSync("wrangler", [
+  runWranglerSync(["d1", "execute", "tqd_parental_db", "--local", "--file=schema.sql"]);
+  runWranglerSync([
     "d1", "execute", "tqd_parental_db", "--local",
-    "--command=DELETE FROM users; DELETE FROM sessions; DELETE FROM devices; DELETE FROM license_keys; DELETE FROM access_requests; DELETE FROM device_commands; DELETE FROM usage_daily; DELETE FROM rewards;"
-  ], { cwd: __dirname, stdio: "inherit" });
+    "--command=DELETE FROM users; DELETE FROM sessions; DELETE FROM devices; DELETE FROM license_keys; DELETE FROM access_requests; DELETE FROM device_commands; DELETE FROM usage_daily; DELETE FROM rewards; DELETE FROM proof_submissions; DELETE FROM proof_blobs; DELETE FROM quiz_attempts;"
+  ]);
 
   console.log(`==> Starting local wrangler dev on :${PORT}...`);
-  const child = spawn("wrangler", ["dev", "--local", "--port", String(PORT)], {
+  const child = spawn(WRANGLER.cmd, [...WRANGLER.prefix, "dev", "--local", "--port", String(PORT)], {
     cwd: __dirname,
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -204,7 +225,16 @@ async function runTests() {
       body: {
         deviceId: "phone_test01",
         dailyLimitMin: 90,
-        policy: { strictWhitelist: true, allowedPackages: ["com.duolingo"], bedtimeWeekdayEnabled: true }
+        policy: {
+          strictWhitelist: true,
+          allowedPackages: ["com.duolingo"],
+          bedtimeWeekdayEnabled: true,
+          parentPhone: "0912345678",
+          parentPhone2: "0987654321",
+          allowZaloCalls: true,
+          zaloFreeCallMin: 15,
+          kidsTools: { camera: true }
+        }
       }
     });
     assert.equal(polRes.status, 200);
@@ -222,6 +252,16 @@ async function runTests() {
         currentAppLabel: "Duolingo",
         usedTodayMin: 35,
         dayKey: "2026-12-04",
+        kioskHealth: {
+          kioskTier: 2,
+          isDeviceOwner: false,
+          isDeviceAdmin: true,
+          hasAccessibility: true,
+          isDefaultHome: true,
+          hasUsageAccess: true,
+          hasOverlay: true,
+          hasNotificationAccess: true
+        },
         apps: [
           { pkg: "com.duolingo", label: "Duolingo", minutes: 20 },
           { pkg: "com.roblox.client.vnggames", label: "Roblox", minutes: 15 }
@@ -237,7 +277,17 @@ async function runTests() {
     assert.equal(sync1.body.subscriptionActive, true);
     assert.equal(sync1.body.dailyLimitMin, 90);
     assert.equal(sync1.body.policy.strictWhitelist, true);
+    assert.equal(sync1.body.policy.parentPhone, "0912345678");
+    assert.equal(sync1.body.policy.parentPhone2, "0987654321");
+    assert.equal(sync1.body.policy.allowZaloCalls, true);
+    assert.equal(sync1.body.policy.zaloFreeCallMin, 15);
+    assert.ok(Array.isArray(sync1.body.policy.zaloCallClasses));
+    assert.equal(sync1.body.policy.kidsTools.camera, false);
     assert.ok(sync1.body.commands.some(c => c.commandType === "update_policy"));
+
+    const mePhoneHealth = await req("/api/me", { token: parentToken });
+    const phoneDevHealth = mePhoneHealth.body.devices.find(d => d.deviceId === "phone_test01");
+    assert.equal(phoneDevHealth.runtime.kioskHealth.hasNotificationAccess, true);
 
     const usageRes = await req("/api/devices/usage?deviceId=phone_test01&day=2026-12-04", { token: parentToken });
     assert.equal(usageRes.status, 200);
@@ -361,10 +411,10 @@ async function runTests() {
     });
     assert.equal(expReg.status, 200);
     const expToken = expReg.body.token;
-    execFileSync("wrangler", [
+    runWranglerSync([
       "d1", "execute", "tqd_parental_db", "--local",
       "--command=UPDATE users SET trial_ends_at = 1000 WHERE username = 'expireduser';"
-    ], { cwd: __dirname, stdio: "inherit" });
+    ]);
 
     const expMe = await req("/api/me", { token: expToken });
     assert.equal(expMe.body.subscription.status, "expired");
@@ -489,10 +539,10 @@ async function runTests() {
     assert.equal(expReqRes.status, 200);
     const expiredId = expReqRes.body.requestId;
     const oldCreatedAt = Date.now() - 16 * 60 * 1000;
-    execFileSync("wrangler", [
+    runWranglerSync([
       "d1", "execute", "tqd_parental_db", "--local",
       `--command=UPDATE access_requests SET created_at = ${oldCreatedAt} WHERE id = ${expiredId};`
-    ], { cwd: __dirname, stdio: "inherit" });
+    ]);
 
     const listAfterTtl = await req("/api/requests", { token: parentToken });
     assert.equal(listAfterTtl.status, 200);
@@ -787,7 +837,197 @@ async function runTests() {
     assert.equal(tabUpdCmd.payload.forcePrompt, true);
     console.log("[PASS] 15. Dual Phone+Tablet OTA, Tablet Sync & Kiosk Shield Health");
 
-    console.log("\nALL 15 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
+    // 16. Homework Photo Proof Submission, Auth Isolation, Rate Limit, Resolve & Telegram Webhook
+    const sampleJpegB64 = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+    // Oversize (>150KB) must reject 413
+    const bigRes = await req("/api/device/submit-proof", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        title: "Quá nặng",
+        photoBase64: "A".repeat(210000)
+      }
+    });
+    assert.equal(bigRes.status, 413);
+
+    // Create linked open reward first
+    const rwHw = await req("/api/rewards", {
+      method: "POST",
+      token: parentToken,
+      body: { deviceId: "phone_test01", title: "Làm 2 bài Toán lớp 3", bonusMinutes: 15 }
+    });
+    assert.equal(rwHw.status, 200);
+    const rwHwId = rwHw.body.id;
+
+    const proof1 = await req("/api/device/submit-proof", {
+      method: "POST",
+      body: {
+        deviceId: "phone_test01",
+        deviceToken: devToken,
+        rewardId: rwHwId,
+        title: "Làm 2 bài Toán lớp 3",
+        note: "Con làm xong rồi ạ",
+        photoBase64: sampleJpegB64
+      }
+    });
+    assert.equal(proof1.status, 200);
+    const proofId1 = proof1.body.proofId;
+    assert.ok(proofId1 > 0);
+
+    // Unauthenticated image fetch must be 401
+    const unauthImg = await fetch(`${BASE}/api/proofs/${proofId1}/image`);
+    assert.equal(unauthImg.status, 401);
+
+    // Other parent (parent2) cannot view parent1's proof image -> 404
+    const crossImg = await fetch(`${BASE}/api/proofs/${proofId1}/image?token=${encodeURIComponent(parent2Token)}`);
+    assert.equal(crossImg.status, 404);
+
+    // Authenticated parent1 fetch returns 200 image/jpeg
+    const authImg = await fetch(`${BASE}/api/proofs/${proofId1}/image`, {
+      headers: { Authorization: `Bearer ${parentToken}` }
+    });
+    assert.equal(authImg.status, 200);
+    assert.ok((authImg.headers.get("content-type") || "").includes("image/jpeg"));
+
+    // Listing proofs must NOT expose photo_base64
+    const listProofs = await req("/api/proofs", { token: parentToken });
+    assert.equal(listProofs.status, 200);
+    assert.equal(listProofs.body.proofs.length, 1);
+    assert.equal(listProofs.body.proofs[0].hasImage, true);
+    assert.equal("photoBase64" in listProofs.body.proofs[0], false);
+
+    // Approve proof -> marks reward completed & returns 409 on duplicate resolve
+    const resProof = await req("/api/proofs/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { proofId: proofId1, action: "approve", grantedMinutes: 15, parentNote: "Giỏi lắm!" }
+    });
+    assert.equal(resProof.status, 200);
+    assert.equal(resProof.body.status, "approved");
+
+    const dupProofRes = await req("/api/proofs/resolve", {
+      method: "POST",
+      token: parentToken,
+      body: { proofId: proofId1, action: "approve", grantedMinutes: 15 }
+    });
+    assert.equal(dupProofRes.status, 409);
+
+    const rwAfterProof = await req("/api/rewards?deviceId=phone_test01", { token: parentToken });
+    const doneRw = rwAfterProof.body.rewards.find(r => r.id === rwHwId);
+    assert.equal(doneRw.status, "completed");
+
+    // Configure Telegram token for webhook verification & test callback_query approve + rate limit (3 max in 10 min)
+    await req("/api/settings/telegram", {
+      method: "POST",
+      token: parentToken,
+      body: { botToken: "123456:TEST_BOT_TOKEN", chatId: "999888777", test: false }
+    });
+    const proof2 = await req("/api/device/submit-proof", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, title: "Dọn bàn học", photoBase64: sampleJpegB64 }
+    });
+    assert.equal(proof2.status, 200);
+    const proof3 = await req("/api/device/submit-proof", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, title: "Đọc sách", photoBase64: sampleJpegB64 }
+    });
+    assert.equal(proof3.status, 200);
+    const proof4Rate = await req("/api/device/submit-proof", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, title: "Spam", photoBase64: sampleJpegB64 }
+    });
+    assert.equal(proof4Rate.status, 429);
+
+    const cryptoMod = await import("node:crypto");
+    const whSecret = cryptoMod.createHash("sha256").update("123456:TEST_BOT_TOKEN").digest("hex").slice(0, 24);
+    const badWh = await req(`/api/telegram/webhook/wrongsecret123456`, {
+      method: "POST",
+      body: { callback_query: { id: "cb1", data: `proof:approve:${proof2.body.proofId}:20` } }
+    });
+    assert.equal(badWh.status, 403);
+
+    const goodWh = await req(`/api/telegram/webhook/${whSecret}`, {
+      method: "POST",
+      body: { callback_query: { id: "cb2", data: `proof:approve:${proof2.body.proofId}:20` } }
+    });
+    assert.equal(goodWh.status, 200);
+    assert.equal(goodWh.body.status, "approved");
+    assert.equal(goodWh.body.grantedMinutes, 20);
+    console.log("[PASS] 16. Homework Photo Proof, Auth Isolation, Rate Limit & Telegram Webhook");
+
+    // 17. Grade-3 Quiz Submission, Fail Cooldown (429), Pass Auto-Grant, Stars & Daily Cap
+    await req("/api/devices/policy", {
+      method: "POST",
+      token: parentToken,
+      body: {
+        deviceId: "phone_test01",
+        dailyLimitMin: 90,
+        policy: { childGrade: 3, quizEnabled: true, quizAutoGrant: true, quizBonusMinutes: 5, quizDailyCapMinutes: 10, quizFailCooldownMin: 5 }
+      }
+    });
+
+    // Fail attempt (2/5) -> triggers cooldown
+    const qFail = await req("/api/device/quiz-submit", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, subject: "math", grade: 3, totalQuestions: 5, correctCount: 2, dayKey: "2026-12-06" }
+    });
+    assert.equal(qFail.status, 200);
+    assert.equal(qFail.body.passed, false);
+    assert.equal(qFail.body.grantedMinutes, 0);
+    assert.ok(qFail.body.cooldownUntilMs > Date.now());
+
+    // Immediate retry during cooldown -> 429
+    const qBlocked = await req("/api/device/quiz-submit", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, subject: "math", grade: 3, totalQuestions: 5, correctCount: 5, dayKey: "2026-12-06" }
+    });
+    assert.equal(qBlocked.status, 429);
+
+    // Backdate fail attempt by 6 minutes to test pass + daily cap (cap=10, bonus=5)
+    const pastTs = Date.now() - 6 * 60 * 1000;
+    runWranglerSync([
+      "d1", "execute", "tqd_parental_db", "--local",
+      `--command=UPDATE quiz_attempts SET created_at = ${pastTs} WHERE device_id = 'phone_test01';`
+    ]);
+
+    const qPass1 = await req("/api/device/quiz-submit", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, subject: "math", grade: 3, totalQuestions: 5, correctCount: 5, dayKey: "2026-12-06" }
+    });
+    assert.equal(qPass1.status, 200);
+    assert.equal(qPass1.body.passed, true);
+    assert.equal(qPass1.body.grantedMinutes, 5);
+    assert.equal(qPass1.body.starsEarned, 2);
+
+    const qPass2 = await req("/api/device/quiz-submit", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, subject: "english", grade: 3, totalQuestions: 5, correctCount: 4, dayKey: "2026-12-06" }
+    });
+    assert.equal(qPass2.status, 200);
+    assert.equal(qPass2.body.grantedMinutes, 5);
+    assert.equal(qPass2.body.earnedTodayMin, 10);
+
+    // 3rd pass hits daily cap=10 -> grantedMinutes=0, still earns stars!
+    const qPass3 = await req("/api/device/quiz-submit", {
+      method: "POST",
+      body: { deviceId: "phone_test01", deviceToken: devToken, subject: "vietnamese", grade: 3, totalQuestions: 5, correctCount: 5, dayKey: "2026-12-06" }
+    });
+    assert.equal(qPass3.status, 200);
+    assert.equal(qPass3.body.passed, true);
+    assert.equal(qPass3.body.grantedMinutes, 0);
+    assert.equal(qPass3.body.starsEarned, 2);
+    assert.equal(qPass3.body.starsTotal, 5);
+
+    const qStats = await req("/api/quiz/stats?deviceId=phone_test01&day=2026-12-06", { token: parentToken });
+    assert.equal(qStats.status, 200);
+    assert.equal(qStats.body.earnedTodayMin, 10);
+    assert.equal(qStats.body.starsTotal, 5);
+    assert.equal(qStats.body.attempts.length, 4);
+    console.log("[PASS] 17. Grade-3 Quiz, Cooldown (429), Auto-Grant, Stars & Daily Cap");
+
+    console.log("\nALL 17 END-TO-END WORKER + D1 TEST GROUPS PASSED!");
   } catch (err) {
     console.error("TEST FAILED:", err);
     console.error("WRANGLER LOGS:\n" + logs);

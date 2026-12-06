@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TQD KidGuard">
@@ -165,17 +165,17 @@
     <!-- Navigation Tabs -->
     <div class="main-nav">
       <button id="navControl" type="button" class="nav-btn active" onclick="switchMainTab('control')">
-        <span class="ico">🎛️</span><span>Điều khiển</span>
-      </button>
-      <button id="navRules" type="button" class="nav-btn" onclick="switchMainTab('rules')">
-        <span class="ico">📊</span><span>Thống kê</span>
+        <span class="ico">🎛️</span><span>Tổng quan</span>
       </button>
       <button id="navRewards" type="button" class="nav-btn" onclick="switchMainTab('rewards')">
-        <span class="ico">🔔</span><span>Yêu cầu</span>
+        <span class="ico">🔔</span><span>Duyệt &amp; Học</span>
         <span id="navReqBadge" class="nav-badge hidden">0</span>
       </button>
+      <button id="navRules" type="button" class="nav-btn" onclick="switchMainTab('rules')">
+        <span class="ico">📱</span><span>Ứng dụng</span>
+      </button>
       <button id="navAccount" type="button" class="nav-btn" onclick="switchMainTab('account')">
-        <span class="ico">⚙️</span><span>Tài khoản</span>
+        <span class="ico">📊</span><span>Thống kê</span>
       </button>
     </div>
 
@@ -281,38 +281,6 @@
           </div>
         </div>
 
-        <!-- KIOSK SHIELD CARD -->
-        <div id="kioskShieldCard" class="card">
-          <div class="sec-title">
-            <span>🛡️ Bảo Vệ Chống Thoát (Kiosk Shield)</span>
-            <span id="kioskTierBadge" class="pill warn">⚠️ Cấp 1 — Cơ bản</span>
-          </div>
-          <div class="shield-score-row">
-            <div class="shield-score-meta">
-              <span id="kioskScoreText" class="shield-score-val">0/6 lớp</span>
-              <span id="kioskScoreHint" class="muted">Đang kiểm tra trạng thái bảo vệ...</span>
-            </div>
-            <div class="progress-track" style="height:7px;margin-top:6px">
-              <div id="kioskScoreBar" class="progress-fill warn" style="width:0%"></div>
-            </div>
-          </div>
-          <div id="kioskLayersGrid" class="shield-pills-grid">
-            <span id="kioskPillHome" class="pill">⚪ Home mặc định</span>
-            <span id="kioskPillA11y" class="pill">⚪ Chặn tức thì</span>
-            <span id="kioskPillAdmin" class="pill">⚪ Chống gỡ app</span>
-            <span id="kioskPillOwner" class="pill">⚪ Device Owner</span>
-            <span id="kioskPillUsage" class="pill">⚪ Thống kê app</span>
-            <span id="kioskPillOverlay" class="pill">⚪ Hiển thị nổi</span>
-          </div>
-          <div id="kioskTamperAlert" class="shield-tamper-alert hidden">
-            <div id="kioskTamperTitle" class="shield-tamper-title">🚨 Cảnh báo vượt rào Kiosk</div>
-            <div id="kioskTamperSub" class="muted"></div>
-          </div>
-          <button type="button" class="btn primary full sm" style="margin-top:10px" onclick="openKioskOemModal()">
-            📖 Hướng Dẫn Khóa Cứng Theo Hãng
-          </button>
-        </div>
-
         <!-- Message & Timer Card -->
         <div class="card warn-card">
           <div class="sec-title" style="color:#fde68a">💌 Gửi Lời Nhắn &amp; Hẹn Giờ Khóa</div>
@@ -358,7 +326,7 @@
               <button type="button" class="btn ghost sm" onclick="tvKey('back')">↩ Quay lại</button>
               <button type="button" class="btn ghost sm" onclick="tvKey('home')">⌂ Trang chủ</button>
               <button type="button" class="btn ghost sm" onclick="tvKey('menu')">☰ Menu</button>
-              <button type="button" class="btn danger sm" onclick="if(confirm('Tắt nguồn TV?'))tvKey('power')">⏻ Nguồn</button>
+              <button type="button" class="btn danger sm" onclick="confirmPowerOffTv()">⏻ Nguồn</button>
             </div>
           </div>
 
@@ -403,27 +371,9 @@
       </div>
     </div>
 
-    <!-- TAB 2: STATS & POLICY -->
+    <!-- TAB 3: APPS, CALLS & TIME RULES -->
     <div id="tabRules" class="tab-pane hidden">
-      <div class="card">
-        <div class="sec-title">
-          <span>📊 Thời Lượng Dùng App Hôm Nay</span>
-          <span id="usageDayBadge" class="pill">--</span>
-        </div>
-        <div id="usageCatBreakdown" class="cat-breakdown"></div>
-        <div id="todayAppsChart">
-          <div class="muted">Chưa có dữ liệu sử dụng hôm nay từ thiết bị.</div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-top:12px">
-        <div class="sec-title">📈 Tổng Thời Gian 7 Ngày Gần Nhất</div>
-        <div id="weeklyChart" class="weekly-chart">
-          <div class="muted">Đang tải biểu đồ...</div>
-        </div>
-      </div>
-
-      <div class="card highlight" style="margin-top:12px">
+      <div class="card highlight">
         <div class="sec-title">⏱️ Quy Tắc Giờ Sử Dụng &amp; Giờ Ngủ</div>
         <div class="field">
           <label for="polDailyLimit">Hạn mức màn hình mỗi ngày: <b id="polDailyLimitVal" style="color:#38bdf8">120 phút</b></label>
@@ -467,9 +417,29 @@
         <div class="muted" style="margin-bottom:8px">
           <b>1. Công cụ tích hợp cho con dùng trên màn hình chính:</b>
         </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="polParentPhone">📞 SĐT Bố (gọi nhanh 1 chạm)</label>
+            <input id="polParentPhone" class="inp" type="tel" placeholder="VD: 0912345678">
+          </div>
+          <div class="field">
+            <label for="polParentPhone2">📞 SĐT Mẹ (tùy chọn)</label>
+            <input id="polParentPhone2" class="inp" type="tel" placeholder="VD: 0987654321">
+          </div>
+        </div>
+        <div class="switch-row" style="background:rgba(7,11,20,0.55);padding:8px 10px;border-radius:10px;border:1px solid var(--border);margin-bottom:8px">
+          <label for="polAllowZaloCalls" style="font-size:12px;font-weight:700">📞 Cho phép nghe cuộc gọi Zalo khi máy khóa / chặn Zalo</label>
+          <input id="polAllowZaloCalls" type="checkbox" checked>
+        </div>
         <div class="field">
-          <label for="polParentPhone">📞 SĐT Bố / Mẹ (cho phép con gọi nhanh kể cả khi máy khóa)</label>
-          <input id="polParentPhone" class="inp" type="tel" placeholder="VD: 0912345678">
+          <label for="polZaloFreeCallMin">⏱️ Miễn trừ thời gian cuộc gọi Zalo</label>
+          <select id="polZaloFreeCallMin" class="inp">
+            <option value="0">0 phút (tính giờ ngay)</option>
+            <option value="5">5 phút đầu mỗi cuộc</option>
+            <option value="10" selected>10 phút đầu mỗi cuộc (khuyên dùng)</option>
+            <option value="15">15 phút đầu mỗi cuộc</option>
+            <option value="30">30 phút đầu mỗi cuộc</option>
+          </select>
         </div>
         <div class="grid-2" style="margin-bottom:10px">
           <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
@@ -489,18 +459,23 @@
             <input id="toolClock" type="checkbox" checked>
           </label>
           <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
-            <span style="font-size:12px;font-weight:700">📷 Máy ảnh</span>
-            <input id="toolCamera" type="checkbox">
-          </label>
-          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
             <span style="font-size:12px;font-weight:700">🙋 Xin thêm giờ</span>
             <input id="toolAskTime" type="checkbox" checked>
           </label>
-          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border);grid-column:span 2">
-            <span style="font-size:12px;font-weight:700">🏆 Hiện bảng Nhiệm vụ thưởng giờ</span>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">🏆 Nhiệm vụ thưởng giờ</span>
             <input id="toolRewards" type="checkbox" checked>
           </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">🧠 Trắc nghiệm Lớp 3</span>
+            <input id="toolQuiz" type="checkbox" checked>
+          </label>
+          <label class="switch-row" style="background:rgba(7,11,20,0.55);padding:7px 10px;border-radius:10px;border:1px solid var(--border)">
+            <span style="font-size:12px;font-weight:700">📷 Chụp bài tập gửi Bố/Mẹ</span>
+            <input id="toolHomeworkCamera" type="checkbox" checked>
+          </label>
         </div>
+        <input id="toolCamera" type="checkbox" class="hidden">
 
         <hr style="border:0;border-top:1px solid var(--border);margin:10px 0">
         <div class="muted" style="margin-bottom:6px">
@@ -523,8 +498,17 @@
       </div>
     </div>
 
-    <!-- TAB 3: REQUEST INBOX, REWARDS & REQUEST HISTORY -->
+    <!-- TAB 2: REQUEST INBOX, PHOTO PROOFS, REWARDS & QUIZ -->
     <div id="tabRewards" class="tab-pane hidden">
+      <div class="card highlight" style="margin-bottom:12px;border-color:rgba(139,92,246,0.5)">
+        <div class="sec-title" style="color:#ddd6fe">
+          <span>📷 Ảnh Bài Tập &amp; Việc Nhà Chờ Duyệt <span id="tabProofCountPill" class="pill warn" style="margin-left:6px">0</span></span>
+          <button type="button" class="btn sm ghost" onclick="refreshProofs()">🔄 Tải lại</button>
+        </div>
+        <div class="muted" style="margin-bottom:8px">Bé chụp bài tập/việc nhà từ KidGuard (không mở Gallery). Ảnh tự động xóa sau 7 ngày để bảo mật.</div>
+        <div id="proofsPendingList"><div class="muted">Hiện chưa có ảnh bài tập nào chờ duyệt.</div></div>
+      </div>
+
       <div class="card warn-card" style="margin-bottom:12px">
         <div class="sec-title" style="color:#fde68a">
           <span>🔔 Yêu Cầu Xin Thêm Giờ Chờ Duyệt <span id="tabPendingCountPill" class="pill warn" style="margin-left:6px">0</span></span>
@@ -537,10 +521,10 @@
       <div class="card highlight">
         <div class="sec-title">🏆 Giao Nhiệm Vụ Thưởng Giờ Cho Con</div>
         <div class="chips">
-          <span class="chip" onclick="document.getElementById('rwTitle').value='Đọc sách 15 phút'">📖 Đọc sách 15p</span>
+          <span class="chip" onclick="document.getElementById('rwTitle').value='Làm xong bài tập Toán'">✏️ Làm bài Toán</span>
+          <span class="chip" onclick="document.getElementById('rwTitle').value='Đọc sách 20 phút'">📖 Đọc sách 20p</span>
           <span class="chip" onclick="document.getElementById('rwTitle').value='Hoàn thành bài Duolingo'">🦉 Học Duolingo</span>
           <span class="chip" onclick="document.getElementById('rwTitle').value='Dọn góc học tập gọn gàng'">🧹 Dọn bàn học</span>
-          <span class="chip" onclick="document.getElementById('rwTitle').value='Làm xong bài tập về nhà'">✏️ Làm bài tập</span>
         </div>
         <div class="field">
           <input id="rwTitle" class="inp" type="text" placeholder="Tên nhiệm vụ (VD: Hoàn thành bài tập Toán)">
@@ -562,14 +546,108 @@
         <div id="rewardsList"><div class="muted">Chưa có nhiệm vụ nào.</div></div>
       </div>
 
+      <div class="card highlight" style="margin-top:12px">
+        <div class="sec-title">
+          <span>🧠 Trắc Nghiệm &amp; Toán Tự Giác</span>
+          <span id="quizStatsPill" class="pill ok">⭐ 0 Sao</span>
+        </div>
+        <div id="quizStatsSummary" class="muted" style="margin-bottom:10px">Hôm nay: +0 / 25 phút từ giải câu đố.</div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="polChildGrade">Cấp lớp của bé</label>
+            <select id="polChildGrade" class="inp">
+              <option value="1">Lớp 1</option>
+              <option value="2">Lớp 2</option>
+              <option value="3" selected>Lớp 3 (8 tuổi)</option>
+              <option value="4">Lớp 4</option>
+              <option value="5">Lớp 5</option>
+              <option value="6">Lớp 6</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="polQuizDailyCap">Trần thưởng Quiz / ngày</label>
+            <select id="polQuizDailyCap" class="inp">
+              <option value="15">Tối đa +15 phút/ngày</option>
+              <option value="25" selected>Tối đa +25 phút/ngày</option>
+              <option value="35">Tối đa +35 phút/ngày</option>
+              <option value="45">Tối đa +45 phút/ngày</option>
+            </select>
+          </div>
+        </div>
+        <div class="switch-row">
+          <label for="polQuizEnabled" style="font-size:12.5px;font-weight:700">🧠 Cho phép giải Quiz kiếm giờ khi hết giờ</label>
+          <input id="polQuizEnabled" type="checkbox" checked>
+        </div>
+        <div class="switch-row">
+          <label for="polQuizAutoGrant" style="font-size:12.5px;font-weight:700">⚡ Tự động cộng +5p khi đạt ≥ 4/5 câu</label>
+          <input id="polQuizAutoGrant" type="checkbox" checked>
+        </div>
+        <div class="switch-row">
+          <label for="polProofCamera" style="font-size:12.5px;font-weight:700">📷 Cho phép chụp ảnh bài tập gửi duyệt</label>
+          <input id="polProofCamera" type="checkbox" checked>
+        </div>
+        <button type="button" class="btn primary full" style="margin-top:8px" onclick="saveQuizSettings()">💾 Lưu Cấu Hình Học Tập</button>
+        <div id="quizAttemptsList" class="timeline-list" style="margin-top:10px"></div>
+      </div>
+
       <div class="card" style="margin-top:12px">
-        <div class="sec-title">📜 Lịch Sử Xin Phép &amp; Duyệt Giờ</div>
+        <div class="sec-title">📜 Lịch Sử Ảnh Bài Tập &amp; Xin Giờ</div>
+        <div id="proofsHistoryList" style="margin-bottom:10px"></div>
         <div id="requestHistoryList"><div class="muted">Chưa có lịch sử yêu cầu.</div></div>
       </div>
     </div>
 
-    <!-- TAB 4: ACCOUNT, LICENSE & ADMIN -->
+    <!-- TAB 4: STATS, KIOSK SHIELD, ACCOUNT & ADMIN -->
     <div id="tabAccount" class="tab-pane hidden">
+      <div class="card" style="margin-bottom:12px">
+        <div class="sec-title">
+          <span>📊 Thời Lượng Dùng App Hôm Nay</span>
+          <span id="usageDayBadge" class="pill">--</span>
+        </div>
+        <div id="usageCatBreakdown" class="cat-breakdown"></div>
+        <div id="todayAppsChart">
+          <div class="muted">Chưa có dữ liệu sử dụng hôm nay từ thiết bị.</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:12px">
+        <div class="sec-title">📈 Tổng Thời Gian 7 Ngày Gần Nhất</div>
+        <div id="weeklyChart" class="weekly-chart">
+          <div class="muted">Đang tải biểu đồ...</div>
+        </div>
+      </div>
+
+      <!-- KIOSK SHIELD CARD -->
+      <div id="kioskShieldCard" class="card" style="margin-bottom:12px">
+        <div class="sec-title">
+          <span>🛡️ Bảo Vệ Chống Thoát (Kiosk Shield)</span>
+          <span id="kioskTierBadge" class="pill warn">⚠️ Cấp 1 — Cơ bản</span>
+        </div>
+        <div class="shield-score-row">
+          <div class="shield-score-meta">
+            <span id="kioskScoreText" class="shield-score-val">0/6 lớp</span>
+            <span id="kioskScoreHint" class="muted">Đang kiểm tra trạng thái bảo vệ...</span>
+          </div>
+          <div class="progress-track" style="height:7px;margin-top:6px">
+            <div id="kioskScoreBar" class="progress-fill warn" style="width:0%"></div>
+          </div>
+        </div>
+        <div id="kioskLayersGrid" class="shield-pills-grid">
+          <span id="kioskPillHome" class="pill">⚪ Home mặc định</span>
+          <span id="kioskPillA11y" class="pill">⚪ Chặn tức thì</span>
+          <span id="kioskPillAdmin" class="pill">⚪ Chống gỡ app</span>
+          <span id="kioskPillOwner" class="pill">⚪ Device Owner</span>
+          <span id="kioskPillUsage" class="pill">⚪ Thống kê app</span>
+          <span id="kioskPillOverlay" class="pill">⚪ Hiển thị nổi</span>
+        </div>
+        <div id="kioskTamperAlert" class="shield-tamper-alert hidden">
+          <div id="kioskTamperTitle" class="shield-tamper-title">🚨 Cảnh báo vượt rào Kiosk</div>
+          <div id="kioskTamperSub" class="muted"></div>
+        </div>
+        <button type="button" class="btn primary full sm" style="margin-top:10px" onclick="openKioskOemModal()">
+          📖 Hướng Dẫn Khóa Cứng Theo Hãng
+        </button>
+      </div>
       <!-- Profile Management: Parent & Child -->
       <div class="card highlight" style="margin-bottom:12px">
         <div class="sec-title">
@@ -998,6 +1076,63 @@
       </div>
     </div>
     <button type="button" class="btn ghost full" style="margin-top:10px" onclick="closeKioskOemModal()">Đóng</button>
+  </div>
+</div>
+
+<!-- MODAL: PHOTO LIGHTBOX -->
+<div id="photoLightboxModal" class="modal-backdrop" onclick="if(event.target===this)closePhotoLightbox()">
+  <div class="modal-box modal-box-lg">
+    <div class="sec-title">
+      <span id="lightboxTitle">📷 Ảnh bài tập của bé</span>
+      <button type="button" class="btn sm danger" onclick="closePhotoLightbox()">✕</button>
+    </div>
+    <img id="lightboxImg" alt="Ảnh bài tập" style="width:100%;max-height:66vh;object-fit:contain;border-radius:12px;background:#020617">
+  </div>
+</div>
+
+<!-- MODAL: RESOLVE PROOF -->
+<div id="resolveProofModal" class="modal-backdrop" onclick="if(event.target===this)closeResolveProofModal()">
+  <div class="modal-box">
+    <div class="sec-title">
+      <span id="resProofModalTitle">✅ Duyệt Ảnh Bài Tập</span>
+      <button type="button" class="btn sm danger" onclick="closeResolveProofModal()">✕</button>
+    </div>
+    <input id="resProofId" type="hidden" value="">
+    <input id="resProofAction" type="hidden" value="approve">
+    <div id="resProofTitleText" style="font-weight:800;margin-bottom:8px"></div>
+    <div id="resProofMinutesBox" class="field">
+      <label for="resProofMinutes">Chọn số phút thưởng thêm cho con:</label>
+      <div class="dur-chips">
+        <button type="button" class="dur-chip" onclick="document.getElementById('resProofMinutes').value='10'">+10p</button>
+        <button type="button" class="dur-chip" onclick="document.getElementById('resProofMinutes').value='15'">+15p</button>
+        <button type="button" class="dur-chip" onclick="document.getElementById('resProofMinutes').value='20'">+20p</button>
+        <button type="button" class="dur-chip" onclick="document.getElementById('resProofMinutes').value='30'">+30p</button>
+      </div>
+      <input id="resProofMinutes" class="inp" type="number" min="5" max="180" value="15">
+    </div>
+    <div class="field">
+      <label for="resProofNote">Lời nhắn gửi con</label>
+      <input id="resProofNote" class="inp" type="text" maxlength="200" placeholder="VD: Chữ viết sạch đẹp lắm con! / Con chụp lại rõ hơn nhé">
+    </div>
+    <div class="grid-2">
+      <button id="resProofSubmitBtn" type="button" class="btn ok" onclick="confirmResolveProof()">✅ Xác nhận</button>
+      <button type="button" class="btn ghost" onclick="closeResolveProofModal()">Hủy</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: STYLED CONFIRMATION -->
+<div id="confirmModal" class="modal-backdrop" onclick="if(event.target===this)closeConfirmModal()">
+  <div class="modal-box">
+    <div class="sec-title">
+      <span id="confirmModalTitle">⚠️ Xác nhận thao tác</span>
+      <button type="button" class="btn sm danger" onclick="closeConfirmModal()">✕</button>
+    </div>
+    <div id="confirmModalBody" class="muted" style="font-size:13.5px;color:#e2e8f0;margin-bottom:14px"></div>
+    <div class="grid-2">
+      <button id="confirmModalOkBtn" type="button" class="btn danger-solid" onclick="runConfirmedAction()">Xác nhận</button>
+      <button type="button" class="btn ghost" onclick="closeConfirmModal()">Hủy</button>
+    </div>
   </div>
 </div>
 

@@ -111,6 +111,44 @@ CREATE TABLE IF NOT EXISTS rewards (
   completed_at INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS proof_submissions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id TEXT NOT NULL,
+  owner_user_id INTEGER NOT NULL,
+  reward_id INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  granted_minutes INTEGER NOT NULL DEFAULT 0,
+  parent_note TEXT NOT NULL DEFAULT '',
+  mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS proof_blobs (
+  proof_id INTEGER PRIMARY KEY,
+  mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+  photo_base64 TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id TEXT NOT NULL,
+  owner_user_id INTEGER NOT NULL,
+  day_key TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'math',
+  grade INTEGER NOT NULL DEFAULT 3,
+  total_questions INTEGER NOT NULL DEFAULT 5,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  passed INTEGER NOT NULL DEFAULT 0,
+  bonus_minutes INTEGER NOT NULL DEFAULT 0,
+  stars_earned INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_devices_owner ON devices(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_devices_pairing ON devices(pairing_code);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -119,3 +157,7 @@ CREATE INDEX IF NOT EXISTS idx_requests_dev ON access_requests(device_id, create
 CREATE INDEX IF NOT EXISTS idx_commands_dev_status ON device_commands(device_id, status, id);
 CREATE INDEX IF NOT EXISTS idx_usage_dev_day ON usage_daily(device_id, day_key);
 CREATE INDEX IF NOT EXISTS idx_rewards_owner ON rewards(owner_user_id, device_id);
+CREATE INDEX IF NOT EXISTS idx_proofs_owner_status ON proof_submissions(owner_user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_proofs_dev ON proof_submissions(device_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_proof_blobs_created ON proof_blobs(created_at);
+CREATE INDEX IF NOT EXISTS idx_quiz_dev_day ON quiz_attempts(device_id, day_key, created_at);

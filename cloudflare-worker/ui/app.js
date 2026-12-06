@@ -9,7 +9,9 @@ let activeDeviceId = new URLSearchParams(location.search).get("device") || local
 let activeTab = "control";
 let usageData = null;
 let requestsList = [];
+let proofsList = [];
 let rewardsList = [];
+let pendingConfirmAction = null;
 let lastPendingCount = 0;
 let lastSeenReqSig = "";
 let floatingHideTimer = null;
@@ -440,9 +442,9 @@ function switchMainTab(tab) {
     document.getElementById(navId).classList.toggle("active", k === tab);
     document.getElementById(paneId).classList.toggle("hidden", k !== tab);
   });
-  if (tab === "rules") refreshUsageData();
-  if (tab === "rewards") { refreshRewards(); refreshRequests(); }
+  if (tab === "rewards") { refreshRewards(); refreshRequests(); refreshProofs(); refreshQuizStats(); }
   if (tab === "account") {
+    refreshUsageData();
     populateProfileForms();
     if (currentUser && currentUser.role === "admin") loadAdminData();
   }
@@ -542,6 +544,8 @@ function selectDevice(devId) {
   populatePolicyForm();
   refreshUsageData();
   refreshRewards();
+  refreshProofs();
+  refreshQuizStats();
   if (cloudConnected) sendCloudCmd({ type: "ping" });
 }
 
@@ -1254,13 +1258,33 @@ function populatePolicyForm() {
   document.getElementById("polStrictWhitelist").checked = !!pol.strictWhitelist;
 
   document.getElementById("polParentPhone").value = pol.parentPhone || "";
+  const phone2El = document.getElementById("polParentPhone2");
+  if (phone2El) phone2El.value = pol.parentPhone2 || "";
+  const zaloAllowEl = document.getElementById("polAllowZaloCalls");
+  if (zaloAllowEl) zaloAllowEl.checked = pol.allowZaloCalls !== false;
+  const zaloFreeEl = document.getElementById("polZaloFreeCallMin");
+  if (zaloFreeEl) zaloFreeEl.value = String(pol.zaloFreeCallMin !== undefined ? pol.zaloFreeCallMin : 10);
   document.getElementById("toolCallParent").checked = tools.callParent !== false;
   document.getElementById("toolPomodoro").checked = tools.pomodoro !== false;
   document.getElementById("toolCalculator").checked = tools.calculator !== false;
   document.getElementById("toolClock").checked = tools.clock !== false;
-  document.getElementById("toolCamera").checked = !!tools.camera;
+  document.getElementById("toolCamera").checked = false;
   document.getElementById("toolAskTime").checked = tools.askTime !== false;
   document.getElementById("toolRewards").checked = tools.rewards !== false;
+  const toolQuizEl = document.getElementById("toolQuiz");
+  if (toolQuizEl) toolQuizEl.checked = tools.quiz !== false;
+  const toolHwCamEl = document.getElementById("toolHomeworkCamera");
+  if (toolHwCamEl) toolHwCamEl.checked = tools.homeworkCamera !== false;
+  const gradeEl = document.getElementById("polChildGrade");
+  if (gradeEl) gradeEl.value = String(pol.childGrade || 3);
+  const capEl = document.getElementById("polQuizDailyCap");
+  if (capEl) capEl.value = String(pol.quizDailyCapMinutes !== undefined ? pol.quizDailyCapMinutes : 25);
+  const qEnEl = document.getElementById("polQuizEnabled");
+  if (qEnEl) qEnEl.checked = pol.quizEnabled !== false;
+  const qAutoEl = document.getElementById("polQuizAutoGrant");
+  if (qAutoEl) qAutoEl.checked = pol.quizAutoGrant !== false;
+  const pCamEl = document.getElementById("polProofCamera");
+  if (pCamEl) pCamEl.checked = pol.proofCameraEnabled !== false;
 
   policyDraftDeviceId = dev.deviceId;
   policyDraftAllowed = new Set(pol.allowedPackages || []);
@@ -1391,14 +1415,24 @@ async function saveDevicePolicy() {
     eyeCareIntervalMin: 20,
     strictWhitelist,
     parentPhone: (document.getElementById("polParentPhone").value || "").trim(),
+    parentPhone2: (document.getElementById("polParentPhone2") ? document.getElementById("polParentPhone2").value : "").trim(),
+    allowZaloCalls: document.getElementById("polAllowZaloCalls") ? document.getElementById("polAllowZaloCalls").checked : true,
+    zaloFreeCallMin: parseInt((document.getElementById("polZaloFreeCallMin") ? document.getElementById("polZaloFreeCallMin").value : "10") || "10", 10),
+    childGrade: parseInt((document.getElementById("polChildGrade") ? document.getElementById("polChildGrade").value : "3") || "3", 10),
+    quizDailyCapMinutes: parseInt((document.getElementById("polQuizDailyCap") ? document.getElementById("polQuizDailyCap").value : "25") || "25", 10),
+    quizEnabled: document.getElementById("polQuizEnabled") ? document.getElementById("polQuizEnabled").checked : true,
+    quizAutoGrant: document.getElementById("polQuizAutoGrant") ? document.getElementById("polQuizAutoGrant").checked : true,
+    proofCameraEnabled: document.getElementById("polProofCamera") ? document.getElementById("polProofCamera").checked : true,
     kidsTools: {
       callParent: document.getElementById("toolCallParent").checked,
       pomodoro: document.getElementById("toolPomodoro").checked,
       calculator: document.getElementById("toolCalculator").checked,
-      camera: document.getElementById("toolCamera").checked,
+      camera: false,
       clock: document.getElementById("toolClock").checked,
       askTime: document.getElementById("toolAskTime").checked,
-      rewards: document.getElementById("toolRewards").checked
+      rewards: document.getElementById("toolRewards").checked,
+      quiz: document.getElementById("toolQuiz") ? document.getElementById("toolQuiz").checked : true,
+      homeworkCamera: document.getElementById("toolHomeworkCamera") ? document.getElementById("toolHomeworkCamera").checked : true
     },
     allowedPackages,
     blockedPackages
@@ -1719,15 +1753,17 @@ async function refreshRequests() {
   }
   lastPendingCount = pending.length;
 
+  const pendingProofCnt = proofsList.filter(p => p.status === "pending").length;
+  const totalPendingBadge = pending.length + pendingProofCnt;
   const bellBadge = document.getElementById("notifBellBadge");
   if (bellBadge) {
-    bellBadge.textContent = String(pending.length);
-    bellBadge.classList.toggle("hidden", pending.length === 0);
+    bellBadge.textContent = String(totalPendingBadge);
+    bellBadge.classList.toggle("hidden", totalPendingBadge === 0);
   }
   const navBadge = document.getElementById("navReqBadge");
   if (navBadge) {
-    navBadge.textContent = String(pending.length);
-    navBadge.classList.toggle("hidden", pending.length === 0);
+    navBadge.textContent = String(totalPendingBadge);
+    navBadge.classList.toggle("hidden", totalPendingBadge === 0);
   }
   const tabCount = document.getElementById("tabPendingCountPill");
   if (tabCount) tabCount.textContent = String(pending.length);
@@ -2306,10 +2342,11 @@ async function adminGenerateKeys() {
 }
 
 async function adminRevokeKey(licenseKey) {
-  if (!confirm("Thu hồi key " + licenseKey + "?")) return;
-  await apiFetch("/api/admin/keys/revoke", { method: "POST", body: { licenseKey } });
-  showToast("Đã thu hồi Key");
-  loadAdminData();
+  openConfirmModal("Thu hồi Key bản quyền?", "Bạn có chắc muốn thu hồi key " + licenseKey + "?", async () => {
+    await apiFetch("/api/admin/keys/revoke", { method: "POST", body: { licenseKey } });
+    showToast("Đã thu hồi Key");
+    loadAdminData();
+  });
 }
 
 async function adminGrantUser(userId, days) {
@@ -2437,16 +2474,239 @@ async function saveDeviceSettings() {
 }
 async function unpairCurrentDevice() {
   const dev = getActiveDevice();
-  if (!dev || !confirm("Gỡ thiết bị " + dev.deviceName + "?")) return;
-  sendCloudCmd({ type: "unpair" }, dev.deviceId);
-  const { data } = await apiFetch("/api/devices/unpair", { method: "POST", body: { deviceId: dev.deviceId } });
-  if (data && data.ok) {
-    userDevices = data.devices || [];
-    closeDeviceSettingsModal();
-    renderDeviceStrip();
-    renderActiveDeviceState();
-    showToast("🗑️ Đã gỡ thiết bị");
+  if (!dev) return;
+  openConfirmModal("Gỡ thiết bị?", "Gỡ thiết bị " + dev.deviceName + " khỏi tài khoản quản lý?", async () => {
+    sendCloudCmd({ type: "unpair" }, dev.deviceId);
+    const { data } = await apiFetch("/api/devices/unpair", { method: "POST", body: { deviceId: dev.deviceId } });
+    if (data && data.ok) {
+      userDevices = data.devices || [];
+      closeDeviceSettingsModal();
+      renderDeviceStrip();
+      renderActiveDeviceState();
+      showToast("🗑️ Đã gỡ thiết bị");
+    }
+  });
+}
+
+function confirmPowerOffTv() {
+  openConfirmModal("Tắt nguồn Smart TV?", "Lệnh tắt nguồn sẽ được gửi tới Tivi ngay.", () => tvKey("power"));
+}
+
+function openConfirmModal(title, bodyText, onConfirm) {
+  pendingConfirmAction = onConfirm;
+  document.getElementById("confirmModalTitle").textContent = title || "⚠️ Xác nhận";
+  document.getElementById("confirmModalBody").textContent = bodyText || "";
+  document.getElementById("confirmModal").classList.add("open");
+}
+
+function closeConfirmModal() {
+  pendingConfirmAction = null;
+  document.getElementById("confirmModal").classList.remove("open");
+}
+
+async function runConfirmedAction() {
+  const fn = pendingConfirmAction;
+  closeConfirmModal();
+  if (typeof fn === "function") await fn();
+}
+
+// Photo Homework Proofs & Grade-3 Quiz
+async function refreshProofs() {
+  if (!authToken) return;
+  const { data } = await apiFetch("/api/proofs");
+  if (!data || !data.ok) return;
+  proofsList = data.proofs || [];
+  const pending = proofsList.filter(p => p.status === "pending");
+  const pill = document.getElementById("tabProofCountPill");
+  if (pill) pill.textContent = String(pending.length);
+
+  const pendingReqCount = getPendingRequestsFiltered().length;
+  const totalBadge = pendingReqCount + pending.length;
+  const bellBadge = document.getElementById("notifBellBadge");
+  if (bellBadge) { bellBadge.textContent = String(totalBadge); bellBadge.classList.toggle("hidden", totalBadge === 0); }
+  const navBadge = document.getElementById("navReqBadge");
+  if (navBadge) { navBadge.textContent = String(totalBadge); navBadge.classList.toggle("hidden", totalBadge === 0); }
+
+  const wrap = document.getElementById("proofsPendingList");
+  if (wrap) {
+    wrap.innerHTML = "";
+    if (!pending.length) {
+      wrap.innerHTML = '<div class="muted">Hiện chưa có ảnh bài tập nào chờ duyệt.</div>';
+    } else {
+      pending.forEach(p => {
+        const card = document.createElement("div");
+        card.className = "proof-card";
+        const row = document.createElement("div");
+        row.className = "proof-row";
+
+        if (p.hasImage && p.photoUrl) {
+          const img = document.createElement("img");
+          img.className = "proof-thumb";
+          img.src = p.photoUrl + "?token=" + encodeURIComponent(authToken);
+          img.alt = p.title || "Bài nộp";
+          img.onclick = () => openPhotoLightbox(p.title || "Ảnh bài tập", img.src);
+          row.appendChild(img);
+        }
+
+        const meta = document.createElement("div");
+        meta.style.cssText = "flex:1;min-width:0";
+        const who = document.createElement("div");
+        who.style.cssText = "font-weight:800;color:#ddd6fe";
+        who.textContent = (p.childName ? (p.childName + " — ") : "") + (p.title || "Bài tập");
+        const sub = document.createElement("div");
+        sub.className = "muted";
+        sub.textContent = fmtTimeAgo(p.createdAt) + (p.note ? (" • " + p.note) : "");
+        meta.appendChild(who);
+        meta.appendChild(sub);
+        row.appendChild(meta);
+        card.appendChild(row);
+
+        const btns = document.createElement("div");
+        btns.className = "grid-3";
+        [
+          ["✅ +15p", () => quickApproveProof(p.id, 15), "btn ok sm"],
+          ["⏱️ Đổi phút", () => openResolveProofModal(p, "approve"), "btn primary sm"],
+          ["❌ Chụp lại", () => openResolveProofModal(p, "reject"), "btn danger sm"]
+        ].forEach(([lbl, fn, cls]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = cls;
+          b.textContent = lbl;
+          b.onclick = fn;
+          btns.appendChild(b);
+        });
+        card.appendChild(btns);
+        wrap.appendChild(card);
+      });
+    }
   }
+
+  const hist = document.getElementById("proofsHistoryList");
+  if (hist) {
+    hist.innerHTML = "";
+    proofsList.filter(p => p.status !== "pending").slice(0, 8).forEach(p => {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      const left = document.createElement("div");
+      const t = document.createElement("div");
+      t.style.fontWeight = "700";
+      t.textContent = "📷 " + (p.childName ? (p.childName + ": ") : "") + (p.title || "Bài nộp");
+      const s = document.createElement("div");
+      s.className = "muted";
+      s.textContent = fmtDateTime(p.createdAt) + (p.parentNote ? (" • " + p.parentNote) : "");
+      left.appendChild(t);
+      left.appendChild(s);
+      const st = document.createElement("span");
+      st.className = "pill " + (p.status === "approved" ? "ok" : "danger");
+      st.textContent = p.status === "approved" ? ("✅ +" + p.grantedMinutes + "p") : "❌ Chụp lại";
+      row.appendChild(left);
+      row.appendChild(st);
+      hist.appendChild(row);
+    });
+  }
+}
+
+function openPhotoLightbox(title, src) {
+  document.getElementById("lightboxTitle").textContent = "📷 " + (title || "Ảnh bài tập");
+  document.getElementById("lightboxImg").src = src;
+  document.getElementById("photoLightboxModal").classList.add("open");
+}
+
+function closePhotoLightbox() {
+  document.getElementById("photoLightboxModal").classList.remove("open");
+}
+
+async function quickApproveProof(proofId, mins) {
+  hap(20);
+  const { data } = await apiFetch("/api/proofs/resolve", {
+    method: "POST",
+    body: { proofId, action: "approve", grantedMinutes: mins, parentNote: "" }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Lỗi duyệt ảnh"));
+    return;
+  }
+  showToast("✅ Đã duyệt ảnh bài tập & thưởng +" + data.grantedMinutes + " phút!");
+  refreshProofs();
+  refreshRewards();
+  pollLoop();
+}
+
+function openResolveProofModal(p, act) {
+  document.getElementById("resProofId").value = String(p.id);
+  document.getElementById("resProofAction").value = act === "reject" ? "reject" : "approve";
+  document.getElementById("resProofTitleText").textContent = (p.childName ? (p.childName + ": ") : "") + (p.title || "Bài tập");
+  document.getElementById("resProofModalTitle").textContent = act === "reject" ? "❌ Nhờ Con Chụp Lại" : "✅ Duyệt Ảnh Bài Tập";
+  document.getElementById("resProofMinutesBox").classList.toggle("hidden", act === "reject");
+  document.getElementById("resProofMinutes").value = "15";
+  document.getElementById("resProofNote").value = "";
+  const btn = document.getElementById("resProofSubmitBtn");
+  btn.className = act === "reject" ? "btn danger-solid" : "btn ok";
+  btn.textContent = act === "reject" ? "❌ Gửi yêu cầu chụp lại" : "✅ Xác nhận thưởng giờ";
+  document.getElementById("resolveProofModal").classList.add("open");
+}
+
+function closeResolveProofModal() {
+  document.getElementById("resolveProofModal").classList.remove("open");
+}
+
+async function confirmResolveProof() {
+  const proofId = parseInt(document.getElementById("resProofId").value || "0", 10);
+  const action = document.getElementById("resProofAction").value === "reject" ? "reject" : "approve";
+  const grantedMinutes = parseInt(document.getElementById("resProofMinutes").value || "15", 10);
+  const parentNote = (document.getElementById("resProofNote").value || "").trim();
+  const { data } = await apiFetch("/api/proofs/resolve", {
+    method: "POST",
+    body: { proofId, action, grantedMinutes, parentNote }
+  });
+  if (!data || !data.ok) {
+    showToast("⚠️ " + (data && data.error ? data.error : "Không thể xử lý bài nộp"));
+    return;
+  }
+  closeResolveProofModal();
+  showToast(action === "approve" ? ("✅ Đã thưởng +" + data.grantedMinutes + " phút!") : "📸 Đã nhắn con chụp lại rõ hơn");
+  refreshProofs();
+  refreshRewards();
+  pollLoop();
+}
+
+async function refreshQuizStats() {
+  const dev = getActiveDevice();
+  if (!dev || !authToken) return;
+  const { data } = await apiFetch("/api/quiz/stats?deviceId=" + encodeURIComponent(dev.deviceId));
+  if (!data || !data.ok) return;
+  const pill = document.getElementById("quizStatsPill");
+  if (pill) pill.textContent = "⭐ " + Number(data.starsTotal || 0) + " Sao";
+  const sum = document.getElementById("quizStatsSummary");
+  if (sum) {
+    sum.textContent = "Hôm nay: +" + Number(data.earnedTodayMin || 0) + " / " + Number(data.dailyCapMin || 25)
+      + " phút (" + Number(data.attemptsToday || 0) + " lượt làm bài).";
+  }
+  const list = document.getElementById("quizAttemptsList");
+  if (list) {
+    list.innerHTML = "";
+    const subjLabels = { math: "🔢 Toán", english: "🇬🇧 Tiếng Anh", vietnamese: "📖 Tiếng Việt", science: "🌍 Khoa học" };
+    (data.attempts || []).slice(0, 8).forEach(a => {
+      const row = document.createElement("div");
+      row.className = "timeline-item";
+      const left = document.createElement("div");
+      const subjBold = document.createElement("b");
+      subjBold.textContent = subjLabels[a.subject] || a.subject;
+      left.appendChild(subjBold);
+      left.appendChild(document.createTextNode(" • " + a.correctCount + "/" + a.totalQuestions + " câu"));
+      const right = document.createElement("span");
+      right.className = "pill " + (a.passed ? "ok" : "warn");
+      right.textContent = a.passed ? ("+" + a.bonusMinutes + "p • ⭐+" + a.starsEarned) : "Chưa đạt";
+      row.appendChild(left);
+      row.appendChild(right);
+      list.appendChild(row);
+    });
+  }
+}
+
+async function saveQuizSettings() {
+  await saveDevicePolicy();
+  refreshQuizStats();
 }
 
 // TV Remote Helpers (MQTT WebSocket for TV)
@@ -2617,13 +2877,15 @@ async function enterApp() {
 
   connectCloudMqtt();
   refreshRequests();
+  refreshProofs();
+  refreshQuizStats();
   refreshUsageData();
   refreshRewards();
   if (currentUser && currentUser.role === "admin") loadAdminData();
 }
 
 async function pollLoop() {
-  if (!authToken) return;
+  if (!authToken || document.hidden) return;
   const { data } = await apiFetch("/api/me");
   if (data && data.ok) {
     currentUser = data.user;
@@ -2636,6 +2898,7 @@ async function pollLoop() {
     renderActiveDeviceState();
   }
   refreshRequests();
+  refreshProofs();
 }
 
 async function init() {
@@ -2673,5 +2936,8 @@ async function init() {
 })();
 
 init();
-setInterval(pollLoop, 4000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && authToken) pollLoop();
+});
+setInterval(pollLoop, 12000);
 setInterval(tickRequestCountdowns, 1000);

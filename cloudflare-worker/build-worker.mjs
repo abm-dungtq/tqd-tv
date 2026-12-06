@@ -53,10 +53,10 @@ function buildReleaseMetadata({ gradlePath, apkPath, fallbackCode, fallbackName,
 const latestPhoneRelease = buildReleaseMetadata({
   gradlePath: phoneGradlePath,
   apkPath: phoneApkPath,
-  fallbackCode: 7,
-  fallbackName: "3.6",
+  fallbackCode: 9,
+  fallbackName: "4.0",
   urlPath: "phone.apk",
-  releaseNotes: "Khiên Chống Thoát Kiosk đa lớp (Device Owner Lock Task, Accessibility <50ms, Device Admin chống gỡ), báo cáo cảnh báo vượt rào & OTA tự động"
+  releaseNotes: "Màn hình Trẻ em Tự Giác v4.0: Lock+Earn Hub, Toán & Trắc nghiệm Lớp 3, Chụp ảnh bài tập gửi Bố Mẹ (duyệt Web & Telegram) & Call-Aware Kiosk"
 });
 
 const latestTabletRelease = buildReleaseMetadata({

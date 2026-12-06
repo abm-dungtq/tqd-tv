@@ -6,12 +6,12 @@ const REQUEST_TTL_MS = 15 * 60 * 1000;
 const PHONE_RELEASE_INFO = typeof LATEST_PHONE_RELEASE !== "undefined"
   ? LATEST_PHONE_RELEASE
   : {
-      versionCode: 7,
-      versionName: "3.6",
+      versionCode: 9,
+      versionName: "4.0",
       sizeBytes: 0,
       sha256: "",
-      apkUrl: "https://tv.tqd.me/phone.apk?v=7",
-      releaseNotes: "Khiên Chống Thoát Kiosk đa lớp & tự động cập nhật OTA"
+      apkUrl: "https://tv.tqd.me/phone.apk?v=9",
+      releaseNotes: "Màn hình Trẻ em Tự Giác v4.0: Lock+Earn Hub, Toán & Trắc nghiệm Lớp 3, Chụp ảnh bài tập gửi Bố Mẹ & Call-Aware Kiosk"
     };
 
 const TABLET_RELEASE_INFO = typeof LATEST_TABLET_RELEASE !== "undefined"
@@ -120,6 +120,9 @@ function sanitizeKioskHealth(raw, prevRaw, bodyCanInstallUpdates, prevCanInstall
   const isDefaultHome = typeof raw.isDefaultHome === "boolean" ? raw.isDefaultHome : !!(prev && prev.isDefaultHome);
   const hasUsageAccess = typeof raw.hasUsageAccess === "boolean" ? raw.hasUsageAccess : !!(prev && prev.hasUsageAccess);
   const hasOverlay = typeof raw.hasOverlay === "boolean" ? raw.hasOverlay : !!(prev && prev.hasOverlay);
+  const hasNotificationAccess = typeof raw.hasNotificationAccess === "boolean"
+    ? raw.hasNotificationAccess
+    : !!(prev && prev.hasNotificationAccess);
   const canInstallUpdates = typeof raw.canInstallUpdates === "boolean"
     ? raw.canInstallUpdates
     : (typeof bodyCanInstallUpdates === "boolean" ? bodyCanInstallUpdates : !!(prev ? prev.canInstallUpdates : prevCanInstallUpdates));
@@ -143,6 +146,7 @@ function sanitizeKioskHealth(raw, prevRaw, bodyCanInstallUpdates, prevCanInstall
     isDefaultHome,
     hasUsageAccess,
     hasOverlay,
+    hasNotificationAccess,
     canInstallUpdates,
     escapeAttemptsToday,
     lastEscapeAttempt,
@@ -305,6 +309,19 @@ function defaultPolicy() {
     eyeCareIntervalMin: 20,
     strictWhitelist: false,
     parentPhone: "",
+    parentPhone2: "",
+    parentPhoneLabel1: "Bố",
+    parentPhoneLabel2: "Mẹ",
+    allowZaloCalls: true,
+    zaloFreeCallMin: 10,
+    zaloCallClasses: ["zm.voip.ui.incall", "zmincallactivity", "groupcallactivity"],
+    childGrade: 3,
+    quizEnabled: true,
+    quizAutoGrant: true,
+    quizBonusMinutes: 5,
+    quizDailyCapMinutes: 25,
+    quizFailCooldownMin: 5,
+    proofCameraEnabled: true,
     kidsTools: {
       callParent: true,
       pomodoro: true,
@@ -312,16 +329,28 @@ function defaultPolicy() {
       camera: false,
       clock: true,
       askTime: true,
-      rewards: true
+      rewards: true,
+      quiz: true,
+      homeworkCamera: true
     }
   };
+}
+
+function sanitizeZaloCallClasses(raw, fallback) {
+  if (!Array.isArray(raw)) return fallback;
+  const out = [];
+  for (const item of raw.slice(0, 10)) {
+    const clean = String(item || "").trim().toLowerCase().slice(0, 80);
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out.length > 0 ? out : fallback;
 }
 
 function mergePolicy(existingRaw, overrideObj) {
   const def = defaultPolicy();
   const existing = typeof existingRaw === "string" ? safeJsonParse(existingRaw, {}) : (existingRaw && typeof existingRaw === "object" ? existingRaw : {});
   const ov = overrideObj && typeof overrideObj === "object" ? overrideObj : {};
-  return {
+  const merged = {
     ...def,
     ...existing,
     ...ov,
@@ -331,6 +360,28 @@ function mergePolicy(existingRaw, overrideObj) {
       ...(ov.kidsTools && typeof ov.kidsTools === "object" ? ov.kidsTools : {})
     }
   };
+  merged.parentPhone = String(merged.parentPhone || "").trim().slice(0, 30);
+  merged.parentPhone2 = String(merged.parentPhone2 || "").trim().slice(0, 30);
+  merged.parentPhoneLabel1 = String(merged.parentPhoneLabel1 || "Bố").trim().slice(0, 20) || "Bố";
+  merged.parentPhoneLabel2 = String(merged.parentPhoneLabel2 || "Mẹ").trim().slice(0, 20) || "Mẹ";
+  merged.allowZaloCalls = merged.allowZaloCalls !== false;
+  const rawFreeMin = parseInt(String(merged.zaloFreeCallMin ?? 10), 10);
+  merged.zaloFreeCallMin = Number.isNaN(rawFreeMin) ? 10 : Math.max(0, Math.min(60, rawFreeMin));
+  merged.zaloCallClasses = sanitizeZaloCallClasses(merged.zaloCallClasses, def.zaloCallClasses);
+  const rawGrade = parseInt(String(merged.childGrade ?? 3), 10);
+  merged.childGrade = Number.isNaN(rawGrade) ? 3 : Math.max(1, Math.min(9, rawGrade));
+  merged.quizEnabled = merged.quizEnabled !== false;
+  merged.quizAutoGrant = merged.quizAutoGrant !== false;
+  const rawQuizBonus = parseInt(String(merged.quizBonusMinutes ?? 5), 10);
+  merged.quizBonusMinutes = Number.isNaN(rawQuizBonus) ? 5 : Math.max(1, Math.min(30, rawQuizBonus));
+  const rawQuizCap = parseInt(String(merged.quizDailyCapMinutes ?? 25), 10);
+  merged.quizDailyCapMinutes = Number.isNaN(rawQuizCap) ? 25 : Math.max(0, Math.min(120, rawQuizCap));
+  const rawCooldown = parseInt(String(merged.quizFailCooldownMin ?? 5), 10);
+  merged.quizFailCooldownMin = Number.isNaN(rawCooldown) ? 5 : Math.max(1, Math.min(30, rawCooldown));
+  merged.proofCameraEnabled = merged.proofCameraEnabled !== false;
+  // Keep legacy system camera tool disabled to prevent OEM Gallery/Settings escape
+  merged.kidsTools.camera = false;
+  return merged;
 }
 
 function computeSubscription(userRow, now = Date.now()) {
@@ -534,6 +585,41 @@ async function ensureDb(db) {
       status TEXT NOT NULL DEFAULT 'open',
       created_at INTEGER NOT NULL,
       completed_at INTEGER NOT NULL DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS proof_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL,
+      owner_user_id INTEGER NOT NULL,
+      reward_id INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      granted_minutes INTEGER NOT NULL DEFAULT 0,
+      parent_note TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER NOT NULL DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS proof_blobs (
+      proof_id INTEGER PRIMARY KEY,
+      mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+      photo_base64 TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS quiz_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL,
+      owner_user_id INTEGER NOT NULL,
+      day_key TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT 'math',
+      grade INTEGER NOT NULL DEFAULT 3,
+      total_questions INTEGER NOT NULL DEFAULT 5,
+      correct_count INTEGER NOT NULL DEFAULT 0,
+      passed INTEGER NOT NULL DEFAULT 0,
+      bonus_minutes INTEGER NOT NULL DEFAULT 0,
+      stars_earned INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
     )`)
   ]);
 
@@ -575,6 +661,10 @@ async function ensureDb(db) {
     db.prepare("CREATE INDEX IF NOT EXISTS idx_commands_dev_status ON device_commands(device_id, status, id)"),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_usage_dev_day ON usage_daily(device_id, day_key)"),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_rewards_owner ON rewards(owner_user_id, device_id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_proofs_owner_status ON proof_submissions(owner_user_id, status, created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_proofs_dev ON proof_submissions(device_id, created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_proof_blobs_created ON proof_blobs(created_at)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_quiz_dev_day ON quiz_attempts(device_id, day_key, created_at)"),
     db.prepare("UPDATE users SET trial_started_at = ?1, trial_ends_at = ?2, plan_status = 'trial' WHERE trial_ends_at = 0 AND license_expires_at = 0").bind(now, now + TRIAL_DAYS * DAY_MS),
     db.prepare("UPDATE users SET role = 'admin', plan_status = 'admin' WHERE username IN ('dungtq', 'admin') AND role = 'user'"),
     db.prepare(`INSERT OR IGNORE INTO devices (device_id, pairing_code, owner_user_id, device_name, device_type, app_flavor, model, pin_code, last_seen_at, created_at)
@@ -676,6 +766,109 @@ async function sendTelegramAlert(botToken, chatId, text) {
   } catch (err) {
     return { ok: false, error: String(err && err.message ? err.message : err) };
   }
+}
+
+function decodeBase64Bytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function purgeExpiredProofBlobs(db, now = Date.now()) {
+  const cutoff = now - 7 * DAY_MS;
+  await db.prepare("DELETE FROM proof_blobs WHERE created_at < ?1").bind(cutoff).run();
+}
+
+async function sendTelegramPhotoWithButtons(botToken, chatId, jpegBytes, caption, proofId) {
+  if (!botToken || !chatId || !jpegBytes || !jpegBytes.length) return { ok: false, error: "missing_config" };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    const fd = new FormData();
+    fd.append("chat_id", String(chatId));
+    fd.append("caption", caption);
+    fd.append("parse_mode", "HTML");
+    fd.append("reply_markup", JSON.stringify({
+      inline_keyboard: [[
+        { text: "✅ +15 phút", callback_data: `proof:approve:${proofId}:15` },
+        { text: "✅ +30 phút", callback_data: `proof:approve:${proofId}:30` },
+        { text: "❌ Chụp lại", callback_data: `proof:reject:${proofId}:0` }
+      ]]
+    }));
+    fd.append("photo", new Blob([jpegBytes], { type: "image/jpeg" }), `proof_${proofId}.jpg`);
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+      method: "POST",
+      body: fd,
+      signal: ctrl.signal
+    });
+    clearTimeout(t);
+    const data = await resp.json();
+    return { ok: !!data.ok, description: data.description || "" };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+async function resolveProofCore(db, ownerUserId, proofId, action, grantedMinutes, parentNote, now = Date.now()) {
+  const proofRow = await db.prepare(
+    "SELECT * FROM proof_submissions WHERE id = ?1 AND owner_user_id = ?2"
+  ).bind(proofId, ownerUserId).first();
+  if (!proofRow) return { ok: false, status: 404, error: "Không tìm thấy bài nộp!" };
+  if (proofRow.status !== "pending") return { ok: false, status: 409, error: "Bài nộp này đã được duyệt trước đó!" };
+
+  const finalAction = action === "reject" ? "rejected" : "approved";
+  const finalMinutes = finalAction === "approved"
+    ? Math.max(5, Math.min(180, parseInt(String(grantedMinutes || "15"), 10) || 15))
+    : 0;
+  const cleanNote = String(parentNote || "").trim().slice(0, 200);
+
+  const upd = await db.prepare(
+    "UPDATE proof_submissions SET status = ?1, granted_minutes = ?2, parent_note = ?3, resolved_at = ?4 WHERE id = ?5 AND status = 'pending'"
+  ).bind(finalAction, finalMinutes, cleanNote, now, proofId).run();
+  if (!upd.meta || Number(upd.meta.changes || 0) !== 1) {
+    return { ok: false, status: 409, error: "Bài nộp này đã được xử lý trước đó!" };
+  }
+
+  let nextRemainingSec = null;
+  if (finalAction === "approved") {
+    if (Number(proofRow.reward_id || 0) > 0) {
+      await db.prepare(
+        "UPDATE rewards SET status = 'completed', completed_at = ?1 WHERE id = ?2 AND owner_user_id = ?3"
+      ).bind(now, proofRow.reward_id, ownerUserId).run();
+    }
+    const devRow = await db.prepare("SELECT runtime_json FROM devices WHERE device_id = ?1").bind(proofRow.device_id).first();
+    const rt = safeJsonParse(devRow && devRow.runtime_json, {});
+    const curRem = typeof rt.remainingSec === "number" ? Math.max(0, rt.remainingSec) : 0;
+    nextRemainingSec = curRem + finalMinutes * 60;
+    rt.remainingSec = nextRemainingSec;
+    await db.prepare(
+      "UPDATE devices SET is_locked = 0, runtime_json = ?1 WHERE device_id = ?2"
+    ).bind(JSON.stringify(rt), proofRow.device_id).run();
+
+    await enqueueCommand(db, proofRow.device_id, "reward_time", {
+      minutes: finalMinutes,
+      proofId,
+      title: proofRow.title || "Bài tập đã hoàn thành",
+      message: cleanNote || `🎉 Bố mẹ đã duyệt "${proofRow.title || "bài làm"}"! Thưởng +${finalMinutes} phút.`
+    });
+  } else {
+    await enqueueCommand(db, proofRow.device_id, "message", {
+      proofId,
+      rejected: true,
+      message: cleanNote || `📸 Bố mẹ nhờ con chụp lại "${proofRow.title || "bài làm"}" rõ hơn nhé!`
+    });
+  }
+
+  return {
+    ok: true,
+    status: finalAction,
+    grantedMinutes: finalMinutes,
+    remainingSec: nextRemainingSec,
+    proof: proofRow
+  };
 }
 
 export default {
@@ -1453,8 +1646,29 @@ export default {
           ).bind(deviceId).first();
 
           const rwRes = await db.prepare(
-            "SELECT id, title, bonus_minutes AS bonusMinutes FROM rewards WHERE device_id = ?1 AND status = 'open' ORDER BY id DESC LIMIT 10"
+            `SELECT r.id, r.title, r.bonus_minutes AS bonusMinutes,
+                    EXISTS(SELECT 1 FROM proof_submissions p WHERE p.reward_id = r.id AND p.device_id = r.device_id AND p.status = 'pending') AS hasPendingProof
+             FROM rewards r WHERE r.device_id = ?1 AND r.status = 'open' ORDER BY r.id DESC LIMIT 10`
           ).bind(deviceId).all();
+
+          const pol = mergePolicy(row.policy_json);
+          const quizAgg = await db.prepare(
+            `SELECT COALESCE(SUM(bonus_minutes), 0) AS earnedMin,
+                    COUNT(*) AS attemptsToday
+             FROM quiz_attempts WHERE device_id = ?1 AND day_key = ?2`
+          ).bind(deviceId, dayKey).first();
+          const starsAgg = await db.prepare(
+            "SELECT COALESCE(SUM(stars_earned), 0) AS starsTotal FROM quiz_attempts WHERE device_id = ?1"
+          ).bind(deviceId).first();
+          const lastAttempt = await db.prepare(
+            "SELECT passed, created_at AS createdAt FROM quiz_attempts WHERE device_id = ?1 ORDER BY id DESC LIMIT 1"
+          ).bind(deviceId).first();
+          const cooldownUntilMs = (lastAttempt && Number(lastAttempt.passed) === 0)
+            ? Math.max(0, Number(lastAttempt.createdAt || 0) + pol.quizFailCooldownMin * 60000)
+            : 0;
+          const pendingProofRow = await db.prepare(
+            "SELECT COUNT(*) AS cnt FROM proof_submissions WHERE device_id = ?1 AND status = 'pending'"
+          ).bind(deviceId).first();
 
           return jsonResp({
             ok: true,
@@ -1466,7 +1680,7 @@ export default {
             childAvatar: row.child_avatar || "",
             pinCode: row.pin_code || "1601",
             dailyLimitMin: Number(row.daily_limit_min ?? 120),
-            policy: mergePolicy(row.policy_json),
+            policy: pol,
             subscriptionActive,
             subscriptionStatus,
             latestRelease: getReleaseInfoForDeviceType(row.device_type),
@@ -1477,7 +1691,20 @@ export default {
               createdAt: c.createdAt
             })),
             latestRequest: latestReq || null,
-            openRewards: rwRes.results || []
+            openRewards: (rwRes.results || []).map(rw => ({
+              id: rw.id,
+              title: rw.title,
+              bonusMinutes: Number(rw.bonusMinutes || 15),
+              hasPendingProof: !!rw.hasPendingProof
+            })),
+            quizToday: {
+              earnedMin: Number(quizAgg ? quizAgg.earnedMin : 0),
+              capMin: pol.quizDailyCapMinutes,
+              attemptsToday: Number(quizAgg ? quizAgg.attemptsToday : 0),
+              starsTotal: Number(starsAgg ? starsAgg.starsTotal : 0),
+              cooldownUntilMs: cooldownUntilMs > now ? cooldownUntilMs : 0
+            },
+            pendingProofsCount: Number(pendingProofRow ? pendingProofRow.cnt : 0)
           });
         }
 
@@ -1906,10 +2133,432 @@ export default {
           ).bind(botToken, chatId, sess.row.id).run();
 
           let testResult = null;
+          if (botToken && chatId) {
+            try {
+              const whSecret = (await sha256Hex(botToken)).slice(0, 24);
+              await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: `https://tv.tqd.me/api/telegram/webhook/${whSecret}` })
+              });
+            } catch (_) {}
+          }
           if (body.test && botToken && chatId) {
-            testResult = await sendTelegramAlert(botToken, chatId, "✅ <b>TQD KidGuard</b>: Kết nối thông báo Telegram thành công! Khi con xin thêm giờ, thông báo sẽ gửi về đây.");
+            testResult = await sendTelegramAlert(botToken, chatId, "✅ <b>TQD KidGuard</b>: Kết nối thông báo Telegram thành công! Khi con xin thêm giờ hoặc chụp bài tập, thông báo sẽ gửi về đây.");
           }
           return jsonResp({ ok: true, hasTelegram: !!(botToken && chatId), telegramChatId: chatId, testResult });
+        }
+
+        // 22. POST /api/device/submit-proof (Child submits Homework / Chore Photo)
+        if (path === "/api/device/submit-proof" && request.method === "POST") {
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const deviceToken = String(body.deviceToken || request.headers.get("X-Device-Token") || "").trim();
+          if (!deviceId) return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+
+          const authRes = await verifyDeviceAuth(db, deviceId, deviceToken);
+          if (!authRes.ok) return jsonResp({ ok: false, error: authRes.error }, authRes.status);
+          const dev = authRes.row;
+          if (!dev.owner_user_id) return jsonResp({ ok: false, error: "device_not_paired" }, 400);
+
+          const pol = mergePolicy(dev.policy_json);
+          if (!pol.proofCameraEnabled) {
+            return jsonResp({ ok: false, error: "proof_camera_disabled" }, 403);
+          }
+
+          let b64 = String(body.photoBase64 || "").trim();
+          if (b64.startsWith("data:")) {
+            const comma = b64.indexOf(",");
+            if (comma >= 0) b64 = b64.slice(comma + 1);
+          }
+          b64 = b64.replace(/\s+/g, "");
+          if (!b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) {
+            return jsonResp({ ok: false, error: "invalid_photo_base64" }, 400);
+          }
+          if (b64.length > 205000) {
+            return jsonResp({ ok: false, error: "Ảnh quá lớn (> 150 KB)" }, 413);
+          }
+          const sizeBytes = Math.floor((b64.length * 3) / 4);
+          if (sizeBytes > 153600) {
+            return jsonResp({ ok: false, error: "Ảnh quá lớn (> 150 KB)" }, 413);
+          }
+
+          const recentRow = await db.prepare(
+            "SELECT COUNT(*) AS cnt FROM proof_submissions WHERE device_id = ?1 AND created_at >= ?2"
+          ).bind(deviceId, now - 10 * 60 * 1000).first();
+          if (recentRow && Number(recentRow.cnt || 0) >= 3) {
+            return jsonResp({ ok: false, error: "Con vừa gửi 3 ảnh liên tiếp, hãy chờ bố mẹ duyệt nhé!" }, 429);
+          }
+
+          await purgeExpiredProofBlobs(db, now);
+
+          const rewardId = Math.max(0, parseInt(String(body.rewardId || "0"), 10) || 0);
+          const title = String(body.title || "Bài tập / Việc đã làm").trim().slice(0, 120) || "Bài tập / Việc đã làm";
+          const note = String(body.note || "").trim().slice(0, 200);
+
+          let proofId = 0;
+          if (rewardId > 0) {
+            const existing = await db.prepare(
+              "SELECT id FROM proof_submissions WHERE device_id = ?1 AND reward_id = ?2 AND status = 'pending' ORDER BY id DESC LIMIT 1"
+            ).bind(deviceId, rewardId).first();
+            if (existing) {
+              proofId = existing.id;
+              await db.batch([
+                db.prepare(
+                  "UPDATE proof_submissions SET title = ?1, note = ?2, size_bytes = ?3, created_at = ?4 WHERE id = ?5"
+                ).bind(title, note, sizeBytes, now, proofId),
+                db.prepare(
+                  "INSERT OR REPLACE INTO proof_blobs (proof_id, mime_type, photo_base64, created_at) VALUES (?1, 'image/jpeg', ?2, ?3)"
+                ).bind(proofId, b64, now)
+              ]);
+            }
+          }
+
+          if (!proofId) {
+            const ins = await db.prepare(
+              `INSERT INTO proof_submissions (device_id, owner_user_id, reward_id, title, note, status, mime_type, size_bytes, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 'image/jpeg', ?6, ?7)`
+            ).bind(deviceId, dev.owner_user_id, rewardId, title, note, sizeBytes, now).run();
+            proofId = ins.meta.last_row_id;
+            await db.prepare(
+              "INSERT OR REPLACE INTO proof_blobs (proof_id, mime_type, photo_base64, created_at) VALUES (?1, 'image/jpeg', ?2, ?3)"
+            ).bind(proofId, b64, now).run();
+          }
+
+          let telegramSent = false;
+          const ownerRow = await db.prepare("SELECT telegram_bot_token, telegram_chat_id FROM users WHERE id = ?1").bind(dev.owner_user_id).first();
+          if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
+            const devTitle = escapeHtml(dev.child_name ? `${dev.child_name} (${dev.device_name})` : dev.device_name);
+            const cap = [
+              `📸 <b>${devTitle} vừa chụp bài nộp!</b>`,
+              `• Nội dung: <b>${escapeHtml(title)}</b>`,
+              note ? `• Ghi chú: ${escapeHtml(note)}` : "",
+              `👉 Bấm nút bên dưới để duyệt nhanh hoặc mở <a href="https://tv.tqd.me">tv.tqd.me</a>.`
+            ].filter(Boolean).join("\n");
+            const tg = await sendTelegramPhotoWithButtons(
+              ownerRow.telegram_bot_token,
+              ownerRow.telegram_chat_id,
+              decodeBase64Bytes(b64),
+              cap,
+              proofId
+            );
+            telegramSent = tg.ok;
+          }
+
+          return jsonResp({ ok: true, proofId, sizeBytes, telegramSent });
+        }
+
+        // 23. GET /api/proofs (Parent list metadata only — never returns photo_base64)
+        if (path === "/api/proofs" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const deviceId = String(url.searchParams.get("deviceId") || "").trim();
+          const sql = deviceId
+            ? `SELECT p.id, p.device_id AS deviceId, p.reward_id AS rewardId, p.title, p.note, p.status,
+                      p.granted_minutes AS grantedMinutes, p.parent_note AS parentNote, p.size_bytes AS sizeBytes,
+                      p.created_at AS createdAt, p.resolved_at AS resolvedAt,
+                      d.device_name AS deviceName, d.child_name AS childName, d.child_avatar AS childAvatar,
+                      EXISTS(SELECT 1 FROM proof_blobs b WHERE b.proof_id = p.id) AS hasImage
+               FROM proof_submissions p LEFT JOIN devices d ON p.device_id = d.device_id
+               WHERE p.owner_user_id = ?1 AND p.device_id = ?2
+               ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END, p.created_at DESC LIMIT 30`
+            : `SELECT p.id, p.device_id AS deviceId, p.reward_id AS rewardId, p.title, p.note, p.status,
+                      p.granted_minutes AS grantedMinutes, p.parent_note AS parentNote, p.size_bytes AS sizeBytes,
+                      p.created_at AS createdAt, p.resolved_at AS resolvedAt,
+                      d.device_name AS deviceName, d.child_name AS childName, d.child_avatar AS childAvatar,
+                      EXISTS(SELECT 1 FROM proof_blobs b WHERE b.proof_id = p.id) AS hasImage
+               FROM proof_submissions p LEFT JOIN devices d ON p.device_id = d.device_id
+               WHERE p.owner_user_id = ?1
+               ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END, p.created_at DESC LIMIT 30`;
+          const stmt = deviceId ? db.prepare(sql).bind(sess.row.id, deviceId) : db.prepare(sql).bind(sess.row.id);
+          const { results } = await stmt.all();
+          const proofs = (results || []).map(r => ({
+            ...r,
+            hasImage: !!r.hasImage,
+            photoUrl: r.hasImage ? `/api/proofs/${r.id}/image` : ""
+          }));
+          return jsonResp({ ok: true, proofs });
+        }
+
+        // 24. GET /api/proofs/:id/image (Strict parent-authenticated JPEG stream)
+        const proofImgMatch = path.match(/^\/api\/proofs\/(\d+)\/image$/);
+        if (proofImgMatch && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const proofId = parseInt(proofImgMatch[1], 10);
+          const row = await db.prepare(
+            `SELECT b.mime_type AS mimeType, b.photo_base64 AS photoBase64
+             FROM proof_submissions p JOIN proof_blobs b ON p.id = b.proof_id
+             WHERE p.id = ?1 AND p.owner_user_id = ?2`
+          ).bind(proofId, sess.row.id).first();
+          if (!row || !row.photoBase64) {
+            return jsonResp({ ok: false, error: "proof_image_not_found" }, 404);
+          }
+          const bytes = decodeBase64Bytes(row.photoBase64);
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": row.mimeType || "image/jpeg",
+              "Cache-Control": "private, max-age=3600",
+              ...CORS_HEADERS
+            }
+          });
+        }
+
+        // 25. POST /api/proofs/resolve (Parent approves/rejects proof)
+        if (path === "/api/proofs/resolve" && request.method === "POST") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const sub = computeSubscription(sess.row, now);
+          if (!sub.active) {
+            return jsonResp({ ok: false, code: "subscription_expired", error: "Tài khoản đã hết hạn. Vui lòng kích hoạt bản quyền!" }, 402);
+          }
+          const body = await request.json();
+          const proofId = parseInt(String(body.proofId || "0"), 10);
+          const action = body.action === "reject" ? "reject" : "approve";
+          const grantedMinutes = parseInt(String(body.grantedMinutes || "15"), 10);
+          const parentNote = String(body.parentNote || "").trim();
+          const res = await resolveProofCore(db, sess.row.id, proofId, action, grantedMinutes, parentNote, now);
+          if (!res.ok) return jsonResp({ ok: false, error: res.error }, res.status || 400);
+          return jsonResp({
+            ok: true,
+            status: res.status,
+            grantedMinutes: res.grantedMinutes,
+            remainingSec: res.remainingSec
+          });
+        }
+
+        // 26. POST /api/device/quiz-submit (Server-capped Grade-3 Quiz Bonus & Cooldown)
+        if (path === "/api/device/quiz-submit" && request.method === "POST") {
+          const body = await request.json();
+          const deviceId = String(body.deviceId || "").trim();
+          const deviceToken = String(body.deviceToken || request.headers.get("X-Device-Token") || "").trim();
+          if (!deviceId) return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+
+          const authRes = await verifyDeviceAuth(db, deviceId, deviceToken);
+          if (!authRes.ok) return jsonResp({ ok: false, error: authRes.error }, authRes.status);
+          const dev = authRes.row;
+          if (!dev.owner_user_id) return jsonResp({ ok: false, error: "device_not_paired" }, 400);
+
+          const pol = mergePolicy(dev.policy_json);
+          if (!pol.quizEnabled) {
+            return jsonResp({ ok: false, error: "quiz_disabled" }, 403);
+          }
+
+          const lastAttempt = await db.prepare(
+            "SELECT passed, created_at AS createdAt FROM quiz_attempts WHERE device_id = ?1 ORDER BY id DESC LIMIT 1"
+          ).bind(deviceId).first();
+          if (lastAttempt && Number(lastAttempt.passed) === 0) {
+            const cooldownEnd = Number(lastAttempt.createdAt || 0) + pol.quizFailCooldownMin * 60000;
+            if (now < cooldownEnd) {
+              return jsonResp({
+                ok: false,
+                error: "cooldown",
+                waitSec: Math.ceil((cooldownEnd - now) / 1000),
+                cooldownUntilMs: cooldownEnd
+              }, 429);
+            }
+          }
+
+          const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dayKey || "")) ? String(body.dayKey) : formatDayKey(now);
+          const subject = ["math", "english", "vietnamese", "science"].includes(body.subject) ? body.subject : "math";
+          const grade = Math.max(1, Math.min(9, parseInt(String(body.grade || pol.childGrade || 3), 10) || 3));
+          const totalQuestions = Math.max(3, Math.min(20, parseInt(String(body.totalQuestions || 5), 10) || 5));
+          const correctCount = Math.max(0, Math.min(totalQuestions, parseInt(String(body.correctCount || 0), 10) || 0));
+          const passed = correctCount * 5 >= totalQuestions * 4;
+
+          const todayAgg = await db.prepare(
+            "SELECT COALESCE(SUM(bonus_minutes), 0) AS earnedMin FROM quiz_attempts WHERE device_id = ?1 AND day_key = ?2"
+          ).bind(deviceId, dayKey).first();
+          const earnedBefore = Number(todayAgg ? todayAgg.earnedMin : 0);
+
+          let grantedMinutes = 0;
+          let starsEarned = 0;
+          let pendingApproval = false;
+          let cooldownUntilMs = 0;
+
+          if (passed) {
+            starsEarned = correctCount === totalQuestions ? 2 : 1;
+            const headroom = Math.max(0, pol.quizDailyCapMinutes - earnedBefore);
+            if (pol.quizAutoGrant) {
+              grantedMinutes = Math.min(pol.quizBonusMinutes, headroom);
+              if (grantedMinutes > 0) {
+                const rt = safeJsonParse(dev.runtime_json, {});
+                const curRem = typeof rt.remainingSec === "number" ? Math.max(0, rt.remainingSec) : 0;
+                rt.remainingSec = curRem + grantedMinutes * 60;
+                await db.prepare(
+                  "UPDATE devices SET is_locked = 0, runtime_json = ?1 WHERE device_id = ?2"
+                ).bind(JSON.stringify(rt), deviceId).run();
+              }
+            } else if (headroom > 0) {
+              const reqMins = Math.min(pol.quizBonusMinutes, headroom);
+              pendingApproval = true;
+              await db.prepare(
+                `INSERT INTO access_requests (device_id, owner_user_id, request_type, package_name, app_label, requested_minutes, reason, status, attempt_count, last_attempt_at, created_at)
+                 VALUES (?1, ?2, 'more_time', 'quiz', 'Trắc nghiệm Lớp 3', ?3, ?4, 'pending', 1, ?5, ?5)`
+              ).bind(
+                deviceId,
+                dev.owner_user_id,
+                reqMins,
+                `Hoàn thành ${correctCount}/${totalQuestions} câu (${subject}) xin +${reqMins}p`,
+                now
+              ).run();
+            }
+          } else {
+            cooldownUntilMs = now + pol.quizFailCooldownMin * 60000;
+          }
+
+          await db.prepare(
+            `INSERT INTO quiz_attempts (device_id, owner_user_id, day_key, subject, grade, total_questions, correct_count, passed, bonus_minutes, stars_earned, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+          ).bind(
+            deviceId,
+            dev.owner_user_id,
+            dayKey,
+            subject,
+            grade,
+            totalQuestions,
+            correctCount,
+            passed ? 1 : 0,
+            grantedMinutes,
+            starsEarned,
+            now
+          ).run();
+
+          const starsRow = await db.prepare(
+            "SELECT COALESCE(SUM(stars_earned), 0) AS starsTotal FROM quiz_attempts WHERE device_id = ?1"
+          ).bind(deviceId).first();
+          const starsTotal = Number(starsRow ? starsRow.starsTotal : starsEarned);
+
+          if (passed) {
+            const ownerRow = await db.prepare("SELECT telegram_bot_token, telegram_chat_id FROM users WHERE id = ?1").bind(dev.owner_user_id).first();
+            if (ownerRow && ownerRow.telegram_bot_token && ownerRow.telegram_chat_id) {
+              const devTitle = escapeHtml(dev.child_name ? `${dev.child_name} (${dev.device_name})` : dev.device_name);
+              const subjNames = { math: "Toán", english: "Tiếng Anh", vietnamese: "Tiếng Việt", science: "Khoa học" };
+              const msg = [
+                `🧠 <b>${devTitle} vừa vượt qua bài ${subjNames[subject] || subject} Lớp ${grade}!</b>`,
+                `• Kết quả: <b>${correctCount}/${totalQuestions}</b> câu đúng (+${starsEarned} ⭐)`,
+                grantedMinutes > 0
+                  ? `• Thưởng tự động: <b>+${grantedMinutes} phút</b> (Tổng hôm nay: ${earnedBefore + grantedMinutes}/${pol.quizDailyCapMinutes}p)`
+                  : (pendingApproval ? "• Đã gửi yêu cầu chờ bố mẹ duyệt giờ." : "• Đã đạt trần thưởng phút hôm nay — tích thêm ⭐ Sao thưởng!")
+              ].join("\n");
+              await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, msg);
+            }
+          }
+
+          return jsonResp({
+            ok: true,
+            passed,
+            correctCount,
+            totalQuestions,
+            grantedMinutes,
+            pendingApproval,
+            starsEarned,
+            starsTotal,
+            earnedTodayMin: earnedBefore + grantedMinutes,
+            dailyCapMin: pol.quizDailyCapMinutes,
+            cooldownUntilMs
+          });
+        }
+
+        // 27. GET /api/quiz/stats
+        if (path === "/api/quiz/stats" && request.method === "GET") {
+          const sess = await getAuthenticatedSession(request, db);
+          if (!sess) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+          const deviceId = String(url.searchParams.get("deviceId") || "").trim();
+          const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(url.searchParams.get("day") || "")) ? String(url.searchParams.get("day")) : formatDayKey(now);
+          if (!deviceId) return jsonResp({ ok: false, error: "missing_deviceId" }, 400);
+
+          const devRow = await db.prepare(
+            "SELECT device_id, policy_json FROM devices WHERE device_id = ?1 AND owner_user_id = ?2"
+          ).bind(deviceId, sess.row.id).first();
+          if (!devRow) return jsonResp({ ok: false, error: "device_not_found" }, 404);
+          const pol = mergePolicy(devRow.policy_json);
+
+          const todayAgg = await db.prepare(
+            "SELECT COALESCE(SUM(bonus_minutes), 0) AS earnedTodayMin, COUNT(*) AS attemptsToday FROM quiz_attempts WHERE device_id = ?1 AND day_key = ?2"
+          ).bind(deviceId, dayKey).first();
+          const starsAgg = await db.prepare(
+            "SELECT COALESCE(SUM(stars_earned), 0) AS starsTotal FROM quiz_attempts WHERE device_id = ?1"
+          ).bind(deviceId).first();
+          const { results } = await db.prepare(
+            `SELECT id, day_key AS dayKey, subject, grade, total_questions AS totalQuestions,
+                    correct_count AS correctCount, passed, bonus_minutes AS bonusMinutes,
+                    stars_earned AS starsEarned, created_at AS createdAt
+             FROM quiz_attempts WHERE device_id = ?1 ORDER BY id DESC LIMIT 20`
+          ).bind(deviceId).all();
+
+          return jsonResp({
+            ok: true,
+            dayKey,
+            earnedTodayMin: Number(todayAgg ? todayAgg.earnedTodayMin : 0),
+            attemptsToday: Number(todayAgg ? todayAgg.attemptsToday : 0),
+            dailyCapMin: pol.quizDailyCapMinutes,
+            starsTotal: Number(starsAgg ? starsAgg.starsTotal : 0),
+            attempts: (results || []).map(a => ({ ...a, passed: !!a.passed }))
+          });
+        }
+
+        // 28. POST /api/telegram/webhook/:secret (Inline Approve/Reject for Homework Proofs)
+        const tgWhMatch = path.match(/^\/api\/telegram\/webhook\/([A-Za-z0-9_-]{12,64})$/);
+        if (tgWhMatch && request.method === "POST") {
+          const secret = tgWhMatch[1];
+          const update = await request.json();
+          const cb = update && update.callback_query;
+          if (!cb || !cb.data) {
+            return jsonResp({ ok: true, ignored: true });
+          }
+          const parts = String(cb.data).split(":");
+          if (parts.length !== 4 || parts[0] !== "proof") {
+            return jsonResp({ ok: true, ignored: true });
+          }
+          const action = parts[1] === "reject" ? "reject" : "approve";
+          const proofId = parseInt(parts[2], 10);
+          const mins = parseInt(parts[3], 10) || 15;
+
+          const proofRow = await db.prepare(
+            "SELECT id, owner_user_id, title FROM proof_submissions WHERE id = ?1"
+          ).bind(proofId).first();
+          if (!proofRow) return jsonResp({ ok: false, error: "proof_not_found" }, 404);
+
+          const ownerRow = await db.prepare(
+            "SELECT id, telegram_bot_token FROM users WHERE id = ?1"
+          ).bind(proofRow.owner_user_id).first();
+          if (!ownerRow || !ownerRow.telegram_bot_token) {
+            return jsonResp({ ok: false, error: "unauthorized" }, 403);
+          }
+          const expectedSecret = (await sha256Hex(ownerRow.telegram_bot_token)).slice(0, 24);
+          if (!timingSafeEqualStr(secret, expectedSecret)) {
+            return jsonResp({ ok: false, error: "invalid_webhook_secret" }, 403);
+          }
+
+          const res = await resolveProofCore(db, ownerRow.id, proofId, action, mins, "", now);
+          const cbAnswerText = res.ok
+            ? (res.status === "approved" ? `✅ Đã duyệt +${res.grantedMinutes} phút!` : "❌ Đã yêu cầu con chụp lại!")
+            : (res.error || "Đã xử lý trước đó");
+          try {
+            await fetch(`https://api.telegram.org/bot${ownerRow.telegram_bot_token}/answerCallbackQuery`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ callback_query_id: cb.id, text: cbAnswerText })
+            });
+            if (res.ok && cb.message && cb.message.chat && cb.message.message_id) {
+              const statusTag = res.status === "approved"
+                ? `✅ ĐÃ DUYỆT (+${res.grantedMinutes} phút)`
+                : `❌ YÊU CẦU CHỤP LẠI`;
+              await fetch(`https://api.telegram.org/bot${ownerRow.telegram_bot_token}/editMessageCaption`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  chat_id: cb.message.chat.id,
+                  message_id: cb.message.message_id,
+                  caption: `${statusTag}\nNội dung: ${proofRow.title || "Bài nộp"}`
+                })
+              });
+            }
+          } catch (_) {}
+
+          return jsonResp({ ok: res.ok, status: res.status || "error", grantedMinutes: res.grantedMinutes || 0 });
         }
 
         return jsonResp({ ok: false, error: "endpoint_not_found" }, 404);
