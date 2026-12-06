@@ -16,3 +16,8 @@ compatibility_date = "2024-11-01"
 binding = "tqd_parental_db"
 database_name = "tqd-parental-db"
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional runtime overrides (avoid editing src/api.js for custom domain or fork OTA URLs):
+# [vars]
+# PUBLIC_BASE_URL = "https://kids.example.com"
+# GITHUB_RAW_BASE = "https://raw.githubusercontent.com/<YOUR_OWNER>/<YOUR_REPO>/main/releases"

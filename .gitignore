@@ -11,6 +11,12 @@ local.properties
 node_modules/
 .wrangler/
 
+# Local standalone server SQLite storage
+data/
+*.db
+*.db-shm
+*.db-wal
+
 # Third-party binary APK cache (downloaded by scripts/install-movie-apks.sh)
 apks/*.apk
 apks/*.idsig

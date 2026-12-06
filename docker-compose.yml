@@ -1,0 +1,14 @@
+services:
+  kidguard:
+    build: .
+    container_name: tqd-kidguard
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      PORT: "8787"
+      DB_PATH: "/data/tqd-parental.db"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8787}"
+      SERVE_LOCAL_APKS: "true"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

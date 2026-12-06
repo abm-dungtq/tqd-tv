@@ -25,8 +25,11 @@ const TABLET_RELEASE_INFO = typeof LATEST_TABLET_RELEASE !== "undefined"
       releaseNotes: "Giao diện Tablet-First, Khiên Chống Thoát Kiosk đa lớp & tự động cập nhật OTA"
     };
 
-function getReleaseInfoForDeviceType(deviceType) {
-  return deviceType === "tablet" ? TABLET_RELEASE_INFO : PHONE_RELEASE_INFO;
+function buildPublicReleaseInfo(info, urlPath, publicBaseUrl) {
+  return {
+    ...info,
+    apkUrl: `${publicBaseUrl}/${urlPath}?v=${info.versionCode}`
+  };
 }
 
 const PLAN_META = {
@@ -875,6 +878,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    const publicBaseUrl = String((env && env.PUBLIC_BASE_URL) || "https://tv.tqd.me").replace(/\/+$/, "");
+    const publicHost = publicBaseUrl.replace(/^https?:\/\//i, "");
+    const githubRawBase = String((env && env.GITHUB_RAW_BASE) || "https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases").replace(/\/+$/, "");
+    const phoneReleaseInfo = buildPublicReleaseInfo(PHONE_RELEASE_INFO, "phone.apk", publicBaseUrl);
+    const tabletReleaseInfo = buildPublicReleaseInfo(TABLET_RELEASE_INFO, "tablet.apk", publicBaseUrl);
+    const releaseInfoForType = (deviceType) => deviceType === "tablet" ? tabletReleaseInfo : phoneReleaseInfo;
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -894,25 +903,25 @@ export default {
       return new Response(null, {
         status: 302,
         headers: {
-          "Location": "https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-kids-phone.apk",
+          "Location": `${githubRawBase}/tqd-kids-phone.apk`,
           "Cache-Control": "no-store"
         }
       });
     }
     if (path === "/api/app/latest") {
-      return jsonResp({ ok: true, release: PHONE_RELEASE_INFO, phone: PHONE_RELEASE_INFO, tablet: TABLET_RELEASE_INFO });
+      return jsonResp({ ok: true, release: phoneReleaseInfo, phone: phoneReleaseInfo, tablet: tabletReleaseInfo });
     }
     if (path === "/tablet.apk" || path === "/apk" || path === "/tqd-tablet-guard.apk" || path === "/download/guard.apk") {
       return new Response(null, {
         status: 302,
         headers: {
-          "Location": "https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tablet-guard.apk",
+          "Location": `${githubRawBase}/tqd-tablet-guard.apk`,
           "Cache-Control": "no-store"
         }
       });
     }
     if (path === "/tv.apk" || path === "/tqd-tv-launcher.apk" || path === "/download/tv-launcher.apk") {
-      return Response.redirect("https://raw.githubusercontent.com/abm-dungtq/tqd-tv/main/releases/tqd-tv-launcher-android6.apk", 302);
+      return Response.redirect(`${githubRawBase}/tqd-tv-launcher-android6.apk`, 302);
     }
     if (path === "/huongdan.html" || path === "/huongdan" || path === "/guide") {
       return new Response(HUONGDAN_PAGE, {
@@ -1065,10 +1074,10 @@ export default {
             user: sanitizeUser(sess.row),
             subscription: computeSubscription(sess.row, now),
             devices,
-            latestRelease: PHONE_RELEASE_INFO,
+            latestRelease: phoneReleaseInfo,
             latestReleases: {
-              phone: PHONE_RELEASE_INFO,
-              tablet: TABLET_RELEASE_INFO
+              phone: phoneReleaseInfo,
+              tablet: tabletReleaseInfo
             }
           });
         }
@@ -1580,7 +1589,7 @@ export default {
                 `🚨 <b>Cảnh báo vượt rào Kiosk trên ${devTitle}</b>`,
                 `• Số lần thử thoát hôm nay: <b>${curEscapes}</b> lần`,
                 attemptLine,
-                `👉 Kiểm tra trạng thái Khiên Chống Thoát tại <a href="https://tv.tqd.me">tv.tqd.me</a>.`
+                `👉 Kiểm tra trạng thái Khiên Chống Thoát tại <a href="${publicBaseUrl}">${escapeHtml(publicHost)}</a>.`
               ].filter(Boolean).join("\n");
               await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, tamperMsg);
               lastTamperAlertAt = now;
@@ -1683,7 +1692,7 @@ export default {
             policy: pol,
             subscriptionActive,
             subscriptionStatus,
-            latestRelease: getReleaseInfoForDeviceType(row.device_type),
+            latestRelease: releaseInfoForType(row.device_type),
             commands: pendingCmds.map(c => ({
               id: c.id,
               commandType: c.commandType,
@@ -1754,7 +1763,7 @@ export default {
                 `• Yêu cầu: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
                 appLabel ? `• Ứng dụng: ${appLabel}` : "",
                 `• Lý do: ${reason}`,
-                `👉 Mở <a href="https://tv.tqd.me">tv.tqd.me</a> để Duyệt hoặc Từ chối.`
+                `👉 Mở <a href="${publicBaseUrl}">${escapeHtml(publicHost)}</a> để Duyệt hoặc Từ chối.`
               ].filter(Boolean).join("\n");
               const tg = await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, msg);
               telegramSent = tg.ok;
@@ -1782,7 +1791,7 @@ export default {
               `• Loại: ${requestType === "unlock" ? "Xin mở khóa máy" : ("Xin thêm " + requestedMinutes + " phút")}`,
               appLabel ? `• Ứng dụng: ${appLabel}` : "",
               `• Lý do: ${reason}`,
-              `👉 Mở <a href="https://tv.tqd.me">tv.tqd.me</a> để Duyệt hoặc Từ chối ngay.`
+              `👉 Mở <a href="${publicBaseUrl}">${escapeHtml(publicHost)}</a> để Duyệt hoặc Từ chối ngay.`
             ].filter(Boolean).join("\n");
             const tg = await sendTelegramAlert(ownerRow.telegram_bot_token, ownerRow.telegram_chat_id, msg);
             telegramSent = tg.ok;
@@ -1955,7 +1964,7 @@ export default {
           let updatedRemainingSec = curRem;
 
           if (commandType === "update_app") {
-            const targetRelease = getReleaseInfoForDeviceType(devRow.device_type);
+            const targetRelease = releaseInfoForType(devRow.device_type);
             payloadToQueue = {
               versionCode: targetRelease.versionCode,
               versionName: targetRelease.versionName,
@@ -2139,7 +2148,7 @@ export default {
               await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ url: `https://tv.tqd.me/api/telegram/webhook/${whSecret}` })
+                body: JSON.stringify({ url: `${publicBaseUrl}/api/telegram/webhook/${whSecret}` })
               });
             } catch (_) {}
           }
@@ -2233,7 +2242,7 @@ export default {
               `📸 <b>${devTitle} vừa chụp bài nộp!</b>`,
               `• Nội dung: <b>${escapeHtml(title)}</b>`,
               note ? `• Ghi chú: ${escapeHtml(note)}` : "",
-              `👉 Bấm nút bên dưới để duyệt nhanh hoặc mở <a href="https://tv.tqd.me">tv.tqd.me</a>.`
+              `👉 Bấm nút bên dưới để duyệt nhanh hoặc mở <a href="${publicBaseUrl}">${escapeHtml(publicHost)}</a>.`
             ].filter(Boolean).join("\n");
             const tg = await sendTelegramPhotoWithButtons(
               ownerRow.telegram_bot_token,
