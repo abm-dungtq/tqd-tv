@@ -20,6 +20,8 @@ apks/*.idsig
 .env.*
 .dev.vars
 wrangler.local.toml
+keystore.properties
+**/keystore.properties
 *.keystore
 *.jks
 *.p12

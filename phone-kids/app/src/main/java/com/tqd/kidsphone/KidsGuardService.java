@@ -515,6 +515,10 @@ public final class KidsGuardService extends Service {
         if (!fgPkg.isEmpty() && UsageTracker.isProtectedSystemOrEscapePackage(fgPkg)) {
             boolean allowedInstaller = UsageTracker.isInstallerPackage(fgPkg) && now < store.getUpdateBypassUntilMs();
             boolean allowedSettings = now < store.getSettingsBypassUntilMs();
+            if (allowedInstaller || allowedSettings) {
+                overlay.hideLock();
+                return;
+            }
             if (!allowedInstaller && !allowedSettings) {
                 recordServiceEscapeDebounced(fgPkg);
                 bringKidsHomeToFront();

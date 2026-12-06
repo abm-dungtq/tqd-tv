@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
+def ksProps = new Properties()
+def ksPropsFile = rootProject.file('keystore.properties')
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+}
+def ksPath = (ksProps.getProperty('storeFile') ?: System.getenv('TQD_KEYSTORE_PATH') ?: '').trim()
+def ksStorePass = (ksProps.getProperty('storePassword') ?: System.getenv('TQD_KEYSTORE_PASSWORD') ?: '').trim()
+def ksAlias = (ksProps.getProperty('keyAlias') ?: System.getenv('TQD_KEY_ALIAS') ?: '').trim()
+def ksKeyPass = (ksProps.getProperty('keyPassword') ?: System.getenv('TQD_KEY_PASSWORD') ?: '').trim()
+def hasReleaseKeystore = !ksPath.isEmpty() && !ksStorePass.isEmpty() && !ksAlias.isEmpty() && !ksKeyPass.isEmpty() && rootProject.file(ksPath).exists()
+
 android {
     namespace 'com.tqd.kidsphone'
     compileSdk 34
@@ -14,12 +25,23 @@ android {
         versionName '4.0'
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile rootProject.file(ksPath)
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.findByName('release') ?: signingConfigs.debug
         }
     }
 

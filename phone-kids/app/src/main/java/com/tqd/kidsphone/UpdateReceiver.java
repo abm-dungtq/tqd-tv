@@ -34,6 +34,9 @@ public final class UpdateReceiver extends BroadcastReceiver {
             store.setUpdateBypassUntilMs(0L);
             store.setUpdateStatus("up_to_date");
             AppUpdater.clearAllCachedApks(context);
+        } else if (status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
+            store.setUpdateBypassUntilMs(0L);
+            store.setUpdateStatus("error:Khác chữ ký APK với bản cũ — cần gỡ bản cũ 1 lần rồi cài lại");
         } else {
             store.setUpdateBypassUntilMs(0L);
             store.setUpdateStatus("error:" + (msg != null && !msg.isEmpty() ? msg : ("status_" + status)));
