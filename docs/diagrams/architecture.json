@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Kiến Trúc TQD-TV & TQD KidGuard v4.0 — Tự Chọn Hạ Tầng",
+    "visual_preset": "signal-flow",
+    "theme": "dark",
+    "animation": "trace",
+    "views": [
+      {
+        "id": "thiet-bi",
+        "title": "1. Thiết Bị Trong Gia Đình",
+        "narrative": "Điện thoại trẻ em (Lớp 3), Máy tính bảng và Smart TV kết nối đồng thời tới bảng điều khiển phụ huynh.",
+        "focus_nodes": ["phone_kids", "tablet_guard", "tv_launcher", "parent_pwa"]
+      },
+      {
+        "id": "ha-tang-tu-chon",
+        "title": "2. Tự Chọn Hạ Tầng Backend",
+        "narrative": "Chạy hoàn toàn độc lập trên Docker / Node.js 22+ + SQLite (VPS, NAS, Railway, Render) hoặc Serverless Cloudflare Workers + D1.",
+        "focus_nodes": ["node_docker", "local_sqlite", "cf_worker", "cf_d1"]
+      },
+      {
+        "id": "duyet-va-ota",
+        "title": "3. Duyệt Ảnh Telegram & OTA",
+        "narrative": "Phụ huynh duyệt ảnh bài tập 1 chạm qua Telegram hoặc Web PWA, đồng thời đẩy cập nhật OTA có kiểm tra SHA-256.",
+        "focus_nodes": ["telegram_bot", "parent_pwa", "ota_releases", "phone_kids"]
+      }
+    ]
+  },
+  "components": [
+    { "id": "phone_kids", "label": "Phone Kids v4.0 (Lớp 3)", "role": "frontend", "layer": 0 },
+    { "id": "tablet_guard", "label": "Tablet Guard v3.8", "role": "frontend", "layer": 0 },
+    { "id": "tv_launcher", "label": "Smart TV Launcher", "role": "frontend", "layer": 0 },
+    { "id": "parent_pwa", "label": "Parent Web PWA (4 Tab)", "role": "gateway", "layer": 1 },
+    { "id": "telegram_bot", "label": "Telegram Bot (1-Tap)", "role": "external", "layer": 1 },
+    { "id": "node_docker", "label": "Node.js 22+ / Docker", "role": "backend", "layer": 2 },
+    { "id": "cf_worker", "label": "Cloudflare Workers", "role": "worker", "layer": 2 },
+    { "id": "local_sqlite", "label": "Local SQLite (VPS/NAS)", "role": "database", "layer": 3 },
+    { "id": "cf_d1", "label": "Cloudflare D1", "role": "database", "layer": 3 },
+    { "id": "ota_releases", "label": "OTA APKs (SHA-256)", "role": "storage", "layer": 3 }
+  ],
+  "connections": [
+    { "from": "phone_kids", "to": "node_docker", "label": "HTTPS Sync / Quiz / Proof", "kind": "sync" },
+    { "from": "phone_kids", "to": "cf_worker", "label": "HTTPS Sync (Option 2)", "kind": "fallback" },
+    { "from": "tablet_guard", "to": "node_docker", "label": "Sync & Policy", "kind": "sync" },
+    { "from": "tablet_guard", "to": "cf_worker", "label": "Sync (Option 2)", "kind": "fallback" },
+    { "from": "tv_launcher", "to": "parent_pwa", "label": "LAN Wi-Fi :8686", "kind": "stream" },
+    { "from": "parent_pwa", "to": "node_docker", "label": "Quản lý / Duyệt ảnh", "kind": "sync" },
+    { "from": "parent_pwa", "to": "cf_worker", "label": "Quản lý (Option 2)", "kind": "fallback" },
+    { "from": "telegram_bot", "to": "node_docker", "label": "Webhook 1 chạm", "kind": "async" },
+    { "from": "node_docker", "to": "local_sqlite", "label": "SQLite WAL", "kind": "sync" },
+    { "from": "node_docker", "to": "ota_releases", "label": "Phục vụ APK trực tiếp", "kind": "sync" },
+    { "from": "cf_worker", "to": "cf_d1", "label": "D1 Queries & Blobs", "kind": "sync" },
+    { "from": "cf_worker", "to": "ota_releases", "label": "302 GitHub Raw APK", "kind": "async" }
+  ]
+}

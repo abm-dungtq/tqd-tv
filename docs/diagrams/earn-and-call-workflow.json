@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Luồng Tự Giác Kiếm Giờ & Nghe Gọi 24/7 — Phone Kids v4.0",
+    "visual_preset": "signal-flow",
+    "theme": "dark",
+    "animation": "trace",
+    "views": [
+      {
+        "id": "lock-earn",
+        "title": "1. Hết Giờ Mở Hub Tự Giác",
+        "narrative": "Khi hết giờ ngày hoặc vào giờ ngủ, Kiosk khóa app giải trí nhưng mở Lock + Earn Hub ngay trên màn hình chính.",
+        "focus_nodes": ["quota_end", "lock_hub", "child_choice"]
+      },
+      {
+        "id": "quiz-camera",
+        "title": "2. Làm Quiz Lớp 3 hoặc Chụp Bài Tập",
+        "narrative": "Đạt >=4/5 câu tự thưởng +5p (tối đa +25p/ngày), hoặc chụp bài tập <=110KB gửi Web & Telegram duyệt 1 chạm.",
+        "focus_nodes": ["do_quiz", "quiz_grade", "quiz_reward", "take_photo", "send_proof", "parent_approve", "proof_reward"]
+      },
+      {
+        "id": "call-24-7",
+        "title": "3. Nghe Gọi Bố Mẹ Mọi Lúc",
+        "narrative": "Cuộc gọi GSM & Zalo VoIP luôn qua được màn khóa nhưng vẫn chặn tuyệt đối com.android.contacts.",
+        "focus_nodes": ["incoming_call", "call_allow"]
+      }
+    ]
+  },
+  "lanes": [
+    { "id": "child", "label": "Bé (Điện thoại Lớp 3)", "role": "user" },
+    { "id": "kiosk", "label": "Khiên Kiosk v4.0", "role": "system" },
+    { "id": "server", "label": "Backend (Docker / CF)", "role": "orchestrator" },
+    { "id": "parent", "label": "Bố Mẹ (Web / Telegram)", "role": "approver" }
+  ],
+  "steps": [
+    { "id": "quota_end", "label": "Hết giờ / Giờ ngủ", "lane": "kiosk", "kind": "start" },
+    { "id": "lock_hub", "label": "Mở Lock + Earn Hub", "lane": "kiosk", "kind": "action" },
+    { "id": "child_choice", "label": "Bé chọn hành động", "lane": "child", "kind": "decision" },
+    { "id": "do_quiz", "label": "Toán / Trắc nghiệm Lớp 3", "lane": "child", "kind": "action" },
+    { "id": "quiz_grade", "label": "Đạt >= 4/5 câu?", "lane": "server", "kind": "decision" },
+    { "id": "quiz_reward", "label": "Tự cộng +5p + Sao", "lane": "server", "kind": "terminal-success" },
+    { "id": "take_photo", "label": "Camera nội bộ (<=110KB)", "lane": "child", "kind": "action" },
+    { "id": "send_proof", "label": "Lưu ảnh + Gửi Telegram", "lane": "server", "kind": "action" },
+    { "id": "parent_approve", "label": "Duyệt Web / Telegram", "lane": "parent", "kind": "decision" },
+    { "id": "proof_reward", "label": "Cộng +15p/+30p + Mở khóa", "lane": "server", "kind": "terminal-success" },
+    { "id": "incoming_call", "label": "Gọi GSM / Zalo 24/7", "lane": "kiosk", "kind": "action" },
+    { "id": "call_allow", "label": "Ẩn khóa tạm, chặn Danh bạ", "lane": "kiosk", "kind": "terminal-success" }
+  ],
+  "transitions": [
+    { "from": "quota_end", "to": "lock_hub", "label": "Khóa app giải trí", "kind": "normal" },
+    { "from": "lock_hub", "to": "child_choice", "label": "3 nút tự giác", "kind": "normal" },
+    { "from": "child_choice", "to": "do_quiz", "label": "Làm Quiz", "kind": "normal" },
+    { "from": "do_quiz", "to": "quiz_grade", "label": "Nộp bài", "kind": "normal" },
+    { "from": "quiz_grade", "to": "quiz_reward", "label": "Đạt (<=25p/ngày)", "kind": "branch-true" },
+    { "from": "quiz_grade", "to": "do_quiz", "label": "Chưa đạt (Chờ 5p)", "kind": "branch-false" },
+    { "from": "child_choice", "to": "take_photo", "label": "Chụp bài tập", "kind": "normal" },
+    { "from": "take_photo", "to": "send_proof", "label": "Upload HTTPS", "kind": "normal" },
+    { "from": "send_proof", "to": "parent_approve", "label": "Thông báo ngay", "kind": "normal" },
+    { "from": "parent_approve", "to": "proof_reward", "label": "Duyệt +15p/+30p", "kind": "branch-true" },
+    { "from": "parent_approve", "to": "take_photo", "label": "Nhờ chụp lại", "kind": "branch-false" },
+    { "from": "child_choice", "to": "incoming_call", "label": "Gọi Bố Mẹ / Có cuộc đến", "kind": "normal" },
+    { "from": "incoming_call", "to": "call_allow", "label": "GSM pause / Zalo 10p free", "kind": "branch-true" }
+  ]
+}
