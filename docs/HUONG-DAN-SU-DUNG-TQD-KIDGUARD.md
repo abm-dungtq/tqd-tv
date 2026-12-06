@@ -1,183 +1,192 @@
 ---
 type: reference
-title: "Hướng dẫn sử dụng TQD KidGuard và giải pháp cài đặt trên các dòng Tivi, Máy tính bảng"
-description: "Tài liệu hướng dẫn phụ huynh sử dụng hệ thống quản lý thiết bị trực tuyến TQD KidGuard (tv.tqd.me) và quy trình cài đặt APK trên Android TV (Sony, TCL, Xiaomi), máy tính bảng Android cùng giải pháp cho Tivi Samsung, LG."
-tags: [tqd-kidguard, parental-control, android-tv, sony, tcl, samsung, tablet, user-guide]
-timestamp: 2026-11-09T00:26:00+07:00
+title: "Hướng dẫn sử dụng TQD KidGuard v4.0 — Điện thoại, Máy tính bảng & Smart TV"
+description: "Tài liệu hướng dẫn chi tiết cho phụ huynh và gia đình sử dụng TQD KidGuard v4.0 trên điện thoại trẻ em (Toán & Trắc nghiệm Lớp 3, Chụp ảnh bài tập, Nghe gọi GSM/Zalo 24/7, Lock + Earn Hub), Bảng điều khiển 4 tab tv.tqd.me, duyệt ảnh Telegram 1 chạm, cập nhật OTA & cài đặt theo hãng."
+tags: [tqd-kidguard, v4.0, parental-control, phone-kids, android-tv, tablet, telegram, ota]
 resource: https://tv.tqd.me
 ---
 
-# Hướng dẫn sử dụng TQD KidGuard và giải pháp cài đặt cho mọi dòng Tivi, Máy tính bảng
+# Hướng Dẫn Sử Dụng TQD KidGuard v4.0 — Hệ Sinh Thái Quản Lý Trẻ Em Tự Giác
 
-**TQD KidGuard** (`https://tv.tqd.me`) là hệ thống hỗ trợ phụ huynh quản lý thời gian sử dụng màn hình của con trên **Tivi** và **Máy tính bảng Android** thông qua điện thoại cá nhân. Bố mẹ có thể biết chính xác con đang mở ứng dụng hay xem nội dung gì, gửi lời nhắn nhắc nhở lên màn hình, hẹn giờ đếm ngược tự động khóa máy, chặn từng trò chơi (Roblox, TikTok, game...) hoặc đổi mã PIN mở khóa từ bất kỳ đâu qua mạng Wi-Fi lẫn 4G/5G.
-
-Tài liệu này gồm hai phần: hướng dẫn vận hành hàng ngày cho phụ huynh và phương án cài đặt thực tế cho từng nhóm thiết bị, bao gồm cả những dòng Tivi có cơ chế bảo mật khắt khe như **Sony, TCL** hay các dòng Tivi không chạy Android như **Samsung, LG**.
+**TQD KidGuard** (`https://tv.tqd.me`) giúp bố mẹ đồng hành cùng con xây dựng thói quen sử dụng thiết bị lành mạnh trên **Điện thoại Android**, **Máy tính bảng** và **Smart TV**. Thay vì chỉ khóa cứng đơn thuần, phiên bản **v4.0** biến màn hình điện thoại của bé (chuẩn **Lớp 3 — 8 tuổi**) thành không gian **Tự Giác Kiếm Giờ (Lock + Earn Hub)**: bé làm Toán/Trắc nghiệm, chụp ảnh bài tập hoặc việc nhà gửi bố mẹ duyệt lấy giờ thưởng, và **luôn nghe gọi được từ Bố/Mẹ qua điện thoại thường (GSM) lẫn Zalo mọi lúc**.
 
 ---
 
-## Phần 1. Bắt đầu nhanh trong 3 bước
+## Phần 1. Tổng Quan 3 Gói Ứng Dụng & Bắt Đầu Nhanh Trong 3 Bước
 
-Hệ thống hoạt động theo cơ chế đồng bộ tự động bằng mã số 6 chữ số hiển thị trên thiết bị. Phụ huynh không cần cấu hình địa chỉ IP hay mở cổng mạng trên bộ phát Wi-Fi ở nhà.
+### 1.1 So sánh 3 gói cài đặt trên `https://tv.tqd.me`
 
-### Bước 1. Tạo tài khoản quản lý của bố mẹ trên điện thoại
+| Gói ứng dụng | Đường dẫn tải | Dung lượng | Thiết bị phù hợp & Vai trò |
+| :--- | :--- | :--- | :--- |
+| **TQD KidGuard Phone `v4.0`** | [`https://tv.tqd.me/phone.apk`](https://tv.tqd.me/phone.apk) | ~88 KB | **Điện thoại Android của bé (Android 6+):** Màn hình chính 3 tab, Toán & Trắc nghiệm Lớp 3, Camera chụp bài tập nội bộ, Gọi Bố/Mẹ 1 chạm, nhận cuộc gọi GSM & Zalo kể cả khi hết giờ, Lock + Earn Hub. |
+| **TQD Tablet Guard `v3.8`** | [`https://tv.tqd.me/tablet.apk`](https://tv.tqd.me/tablet.apk) | ~45 KB | **Máy tính bảng Android & Fire OS 7:** Chạy ngầm bảo vệ, giữ launcher hoặc thay Home, chặn game/TikTok, hẹn giờ khóa PIN, lá chắn chuyển Home 5 giây (`stopAppSwitches`), OTA tự động. |
+| **TQD TV Launcher** | [`https://tv.tqd.me/tv.apk`](https://tv.tqd.me/tv.apk) | ~3.8 MB | **Android TV / Google TV / Android Box:** Thanh 5 icon gọn gàng, hình nền danh thắng thế giới, gửi lời nhắn/video YouTube từ điện thoại, tự khóa giờ ngủ & điều khiển 4G/5G từ xa. |
 
-Phụ huynh mở trình duyệt trên điện thoại (Safari trên iPhone hoặc Chrome trên Android) và truy cập địa chỉ **https://tv.tqd.me**. Tại màn hình đầu tiên, chuyển sang thẻ `✨ Đăng Ký Tài Khoản` và điền 4 thông tin cơ bản:
+### 1.2 Bước 1 — Tạo tài khoản Phụ huynh trên `https://tv.tqd.me`
 
-- **Tên đăng nhập:** Tên viết liền dễ nhớ hoặc số điện thoại của phụ huynh (ví dụ: `badung`, `0912345678`).
-- **Mật khẩu quản lý:** Mật khẩu dùng để đăng nhập vào bảng điều khiển trên điện thoại.
-- **Tên hiển thị của Bố / Mẹ:** Tên sẽ xuất hiện trên thiết bị của con khi phụ huynh gửi lời nhắn (ví dụ: `Ba Dũng`, `Mẹ Lan`).
-- **Mã PIN mở khóa mặc định (từ 4 đến 6 chữ số):** Mã số bí mật dùng để mở khóa màn hình thiết bị khi hết giờ xem (mặc định gợi ý là `1601`, có thể đổi bất kỳ lúc nào trên web).
+1. Trên điện thoại của bố/mẹ (iPhone Safari hoặc Android Chrome), mở [`https://tv.tqd.me`](https://tv.tqd.me).
+2. Chọn thẻ **✨ Đăng Ký Tài Khoản** và nhập:
+   - **Tên đăng nhập:** viết liền không dấu (ví dụ: `badung`).
+   - **Mật khẩu quản lý:** mật khẩu riêng của phụ huynh (tối thiểu 4 ký tự).
+   - **Tên Bố / Mẹ:** tên hiển thị khi gửi lời nhắn cho con (ví dụ: `Ba Dũng`, `Mẹ Lan`).
+   - **Mã PIN khóa máy (4–6 số):** dùng để mở khóa tại chỗ hoặc vào menu Bảo trì trên máy con (ví dụ mặc định `1601`, nên đổi sang mã bí mật riêng).
+3. **Gắn ra màn hình chính như app riêng:**
+   - **iPhone (Safari):** bấm nút **Chia sẻ** ở cạnh dưới → **Thêm vào MH chính (Add to Home Screen)**.
+   - **Android (Chrome):** bấm biểu tượng **⋮** góc trên phải → **Thêm vào màn hình chính**.
 
-> **Mẹo dùng nhanh như ứng dụng điện thoại:** Trên iPhone (Safari), bấm nút **Chia sẻ** ở cạnh dưới trình duyệt rồi chọn **Thêm vào MH chính (Add to Home Screen)**. Trên điện thoại Android (Chrome), bấm biểu tượng **3 chấm** ở góc trên phải rồi chọn **Thêm vào màn hình chính**. Biểu tượng **TQD KidGuard** sẽ xuất hiện ngay ngoài màn hình chính để mở nhanh trong một chạm.
+### 1.3 Bước 2 — Cài APK lên máy con & Lấy mã ghép 6 số
 
-### Bước 2. Cài ứng dụng TQD KidGuard lên thiết bị của con
+1. Mở trình duyệt trên điện thoại của con, truy cập `https://tv.tqd.me/phone.apk` (hoặc `/tablet.apk` cho máy tính bảng, `/tv.apk` cho TV).
+2. Cài file `.apk` vừa tải (bật **Cho phép cài ứng dụng từ nguồn này** nếu máy hỏi; nếu Play Protect hiện cảnh báo, chọn **Chi tiết khác → Vẫn cài đặt**).
+3. Mở **TQD KidGuard** lần đầu, ứng dụng tự kết nối Cloud và hiển thị **Mã ghép nối 6 chữ số** (ví dụ: `208 864`) hoặc xem trong menu PIN của Bố Mẹ.
 
-Hệ thống cung cấp 2 gói cài đặt tại mục `📥 Tải App` trên trang chủ `https://tv.tqd.me`:
+### 1.4 Bước 3 — Ghép máy & Cấp quyền bảo vệ đầy đủ
 
-- **Gói `TQD KidGuard` (`/download/guard.apk`, dung lượng ~45 KB):** Phù hợp cho mọi **Máy tính bảng Android**, điện thoại Android và tất cả các dòng **Android TV / Google TV** (Sony, TCL, Xiaomi, Casper, Coocaa...). Ứng dụng chạy ngầm bảo vệ, giữ nguyên giao diện gốc của máy và tự sinh mã ghép nối 6 chữ số.
-- **Gói `TQD TV Launcher` (`/download/tv-launcher.apk`, dung lượng ~3,8 MB):** Dành riêng cho **Android TV** hoặc **Android TV Box** muốn thay thế màn hình chính bằng thanh 5 ứng dụng lớn, 9 giao diện hình nền phong cảnh thế giới cùng bộ điều khiển từ xa đầy đủ.
+Trên điện thoại bố mẹ tại `https://tv.tqd.me`, bấm **➕ Ghép máy**, nhập **Mã 6 số**, đặt tên cho máy (ví dụ: *Điện thoại của Bống*) rồi bấm **Kết nối**.
 
-Khi cài xong và mở ứng dụng **TQD KidGuard** trên Tivi hoặc Máy tính bảng của trẻ, màn hình sẽ hiển thị ngay một dãy **6 chữ số** màu vàng cỡ lớn (ví dụ: `208 864`).
+Sau đó trên điện thoại của con (`v4.0`), hoàn tất danh sách quyền bảo vệ sau (chỉ làm 1 lần):
 
-### Bước 3. Nhập mã 6 số và cấp 3 quyền bảo vệ một lần duy nhất
-
-Từ giao diện web `https://tv.tqd.me` trên điện thoại, phụ huynh bấm nút `➕ Nhập Mã 6 Số` trên thanh tài khoản trên cùng, nhập 6 chữ số đang hiển thị trên thiết bị của con, đặt tên gợi nhớ (ví dụ: *Tivi Phòng Khách*, *Máy tính bảng của Bống*) rồi bấm `🚀 Đồng Bộ & Kết Nối Thiết Bị`. Ngay lập tức, màn hình trên máy của trẻ sẽ chuyển sang trạng thái `ĐÃ LIÊN KẾT VỚI TÀI KHOẢN BỐ/MẸ`.
-
-Để tính năng khóa màn hình và chặn ứng dụng hoạt động bền vững kể cả khi trẻ tắt mở lại máy, phụ huynh bấm lần lượt 3 nút cấp quyền ngay trên màn hình ứng dụng **TQD KidGuard** của thiết bị:
-
-1. **Nút `B1. Cấp Quyền Đọc Ứng Dụng Đang Chạy` (Usage Access):** Bấm vào nút B1, tìm dòng **TQD KidGuard** trong danh sách và gạt công tắc sang **Bật**. Quyền này giúp máy chủ nhận diện chính xác phần mềm đang chạy ở tiền cảnh.
-2. **Nút `B2. Cấp Quyền Hiển Thị Khóa Trên Cùng` (Display over other apps):** Bấm vào nút B2, chọn **TQD KidGuard** và bật **Cho phép hiển thị trên các ứng dụng khác**. Nhờ quyền này, bảng đếm ngược và màn hình khóa PIN mới có thể phủ kín lên trên trò chơi hoặc video khi hết giờ.
-3. **Nút `B3. Bật Dịch Vụ Trợ Năng Kiểm Soát` (Accessibility Service):** Bấm vào nút B3, vào mục **Dịch vụ đã tải xuống (Downloaded apps / Installed services)**, chọn **TQD KidGuard** và gạt **Bật**. Khi quyền này hoạt động, hễ trẻ bấm vào ứng dụng đã bị khóa, máy sẽ lập tức đưa về màn hình chính và phát thông báo nhắc nhở.
-
-Sau khi cả 3 dòng trạng thái trên màn hình ứng dụng đều chuyển sang dấu tích xanh (`✓`), phụ huynh chỉ cần bấm nút `✅ Đóng & Chạy Ngầm Bảo Vệ` ở cuối màn hình. Từ thời điểm này, ứng dụng sẽ tự động khởi chạy ngầm mỗi khi bật máy.
-
----
-
-## Phần 2. Hướng dẫn sử dụng bảng điều khiển dành cho bố mẹ
-
-Giao diện trên `https://tv.tqd.me` được thiết kế tối ưu cho màn hình dọc của điện thoại. Ngay dưới thanh tài khoản là **khung chuyển đổi thiết bị 2 cột**: chạm vào ô **Tivi** hoặc **MTB (Máy tính bảng)** để chuyển nhanh giữa các máy của con trong nhà.
-
-### 1. Theo dõi thời gian thực con đang xem hoặc chơi gì
-
-Thẻ đầu tiên (`👧 Con Đang Xem / Dùng Gì`) cập nhật trực tiếp trạng thái từ thiết bị:
-
-- Khi trẻ đang xem YouTube, SmartTube hoặc chơi game, thẻ hiển thị nhãn `🟢 ĐANG MỞ / PHÁT` màu xanh cùng tên phần mềm, tiêu đề video (nếu có) và thời lượng đã xem.
-- Ở chế độ **Máy tính bảng**, ngay dưới tên phần mềm có 3 nút phản ứng nhanh: `🏠 Đóng App` (đưa máy của con về màn hình chính ngay lập tức), `🚫 Chặn App Này` (khóa luôn phần mềm đang mở) và `🔓 Mở Khóa Máy`.
-
-### 2. Chặn và cho phép từng ứng dụng trên máy tính bảng / Tivi
-
-Tại thẻ `🚫 Chặn / Cho Phép Ứng Dụng Trên Thiết Bị`, hệ thống liệt kê toàn bộ các ứng dụng đã cài trên máy của con kèm trạng thái hiện tại:
-
-- **Khóa lẻ từng ứng dụng:** Chạm vào nút `🟢 Cho Phép` màu xanh cạnh tên ứng dụng (ví dụ: *Roblox*, *Block Blast!*, *YouTube*) để chuyển sang `🚫 Đang Khóa` màu đỏ. Nếu trẻ đang mở đúng ứng dụng đó, màn hình sẽ tự động đóng lại ngay.
-- **Khóa nhanh theo nhóm:** Bấm nút `🚫 Khóa Toàn Bộ Game & TikTok` để chặn cùng lúc các tựa game phổ biến và mạng xã hội video ngắn trong giờ học bài; khi con học xong, bấm `🟢 Mở Khóa Tất Cả Ứng Dụng` để trả lại trạng thái bình thường.
-
-### 3. Gửi lời nhắn yêu thương, hẹn giờ đếm ngược và khóa màn hình từ xa
-
-Thẻ `💌 Gửi Cảnh Báo, Hẹn Giờ & Khóa` giúp bố mẹ rèn thói quen tự giác cho con thay vì thu máy đột ngột:
-
-- **Gửi lời nhắn hiện lên màn hình (14 giây):** Chọn một mẫu câu có sẵn (*"Hết tập/ván này nghỉ nhé"*, *"Đến giờ ăn cơm / tắm"*, *"Đến giờ đi ngủ rồi"*) hoặc tự gõ lời nhắn riêng vào ô nhập liệu, sau đó bấm `📢 Chỉ Hiện Lời Nhắn Lên Màn Hình`. Một khung thông báo nổi bật sẽ hiện ngay góc trên màn hình kèm âm báo nhẹ để trẻ biết trước.
-- **Hẹn giờ tự động khóa (`3p`, `5p`, `10p`, `15p`, `30p`):** Khi bấm một mốc thời gian (ví dụ `5p`), thiết bị sẽ hiện lời nhắn báo trước cho con biết còn 5 phút nữa sẽ nghỉ. Trong 60 giây cuối cùng, đồng hồ đếm ngược sẽ hiện liên tục trên màn hình trước khi chuyển sang màn hình khóa PIN. Nếu muốn thưởng thêm giờ cho con, bố mẹ bấm `➕ Cộng 5p`.
-- **Tắt & Khóa ngay / Mở khóa từ xa:** Bấm `🔒 Tắt & Khóa` để bật màn hình khóa PIN ngay lập tức, hoặc bấm `🔓 Mở Khóa` để mở máy cho con từ xa mà không cần đọc mã PIN cho con biết.
-- **Tự động khóa giờ ngủ:** Tích chọn ô `🌙 Tự khóa giờ ngủ` và đặt khung giờ (mặc định `21:30` đến `06:30`). Trong khung giờ này, thiết bị sẽ tự động duy trì màn hình khóa nghỉ ngơi.
-
-### 4. Đổi mã PIN mở khóa từ xa
-
-Khi trẻ đã biết mã PIN cũ, phụ huynh có thể đổi mã PIN mới ở bất kỳ đâu theo 2 cách:
-
-- **Cách 1:** Bấm nút `🔑 Đổi PIN` trên thanh tiêu đề trên cùng của trang web.
-- **Cách 2:** Nhập trực tiếp từ 4 đến 6 chữ số mới vào ô `🔑 Mã PIN mở khóa màn hình` ở cuối thẻ Hẹn giờ rồi bấm `Lưu PIN mới`.
-
-Mã PIN mới sẽ được lưu vào tài khoản trên máy chủ và đồng bộ tức thời xuống cả Tivi lẫn Máy tính bảng đang kết nối.
+1. **Quyền đọc ứng dụng đang chạy (`Usage Access`):** biết chính xác con đang mở app nào và thống kê thời lượng.
+2. **Quyền hiển thị trên ứng dụng khác (`Overlay`):** hiện bảng nhắc còn 5 phút/1 phút, banner cuộc gọi đến và màn hình khóa.
+3. **Dịch vụ Trợ năng (`KioskAccessibilityService`):** chặn thoát Settings/Đa nhiệm/Thanh thông báo/Danh bạ hệ thống trong `<50ms`.
+4. **Quyền đọc thông báo (`Notification Access` — cho `CallNotificationListenerService`):** bắt cuộc gọi đến từ **Điện thoại thường (GSM)** và **Zalo VoIP** để hiện banner `✅ Trả lời` / `❌ Từ chối` kể cả khi máy đang khóa.
+5. **Quyền `Điện thoại` (`CALL_PHONE`) & `Máy ảnh` (`CAMERA`):** phục vụ nút gọi thẳng Bố/Mẹ 1 chạm và tính năng chụp ảnh bài tập trong app.
+6. **Quyền `Cài đặt ứng dụng không xác định` (`REQUEST_INSTALL_PACKAGES`):** cho phép tự động cập nhật OTA những phiên bản sau.
+7. **Đặt Màn hình chính mặc định:** chọn `TQD KidGuard` làm Home mặc định.
 
 ---
 
-## Phần 3. Phương án cài đặt APK cho các dòng Tivi khó (Sony, TCL, Samsung, LG...)
+## Phần 2. Trải Nghiệm Màn Hình Trẻ Em Tự Giác v4.0 (Chuẩn Lớp 3 — 8 Tuổi)
 
-Trên thực tế, mỗi hãng Tivi sử dụng hệ điều hành và lớp bảo mật khác nhau. Việc nắm rõ Tivi nhà mình thuộc nhóm nào sẽ giúp phụ huynh cài đặt thành công ngay từ lần đầu mà không mất thời gian mò mẫm.
+Giao diện `phone-kids v4.0` loại bỏ hoàn toàn các thông số kỹ thuật Kiosk/mã ghép khỏi mắt trẻ (chuyển toàn bộ vào **Menu PIN Bố Mẹ**), giữ giao diện sáng rõ, cỡ chữ dễ đọc cho học sinh Lớp 3:
 
-### Nhóm A. Tivi Sony Bravia, TCL, Xiaomi, Casper, Coocaa, Philips, Aqua (chạy Android TV hoặc Google TV)
+- **Thanh trên cùng:** Hiển thị đồng hồ đếm ngược thời gian còn lại, bộ đếm sao thưởng **`⭐`** và nút ổ khóa dành cho Bố Mẹ (có nhập PIN).
+- **3 Tab chính ở đáy màn hình:**
+  1. **`🏠 Ứng dụng`:** Chỉ hiện những app học tập/giải trí được bố mẹ cho phép (ví dụ: Duolingo, Cờ vua...).
+  2. **`🎯 Kiếm giờ`:** Nơi bé làm **Toán & Trắc nghiệm Lớp 3**, mở **Camera chụp bài tập/việc nhà**, và chạm trực tiếp vào các **Thẻ nhiệm vụ thưởng giờ** do bố mẹ giao.
+  3. **`🧰 Tiện ích`:** 2 nút **Gọi thẳng Bố / Gọi thẳng Mẹ 1 chạm**, máy tính, đồng hồ và các công cụ an toàn được bật.
+- **Nhắc nhở dịu dàng trước khi hết giờ:** Tự hiện banner thân thiện ở mốc **còn 5 phút** và **còn 1 phút** để bé kịp lưu bài/dừng ván chơi trước khi khóa.
 
-Tất cả các dòng Tivi chạy **Android TV** hoặc **Google TV** đều cài được trực tiếp **TQD KidGuard**, nhưng trên Sony và TCL đời mới thường có 3 rào cản mặc định: (1) không có trình duyệt web sẵn, (2) ẩn mục cho phép cài đặt file `.apk` ngoài luồng và (3) tính năng **Google Play Protect** tự động chặn các ứng dụng có quyền khóa màn hình.
+### 2.1 Lock + Earn Hub — Hết giờ vẫn học & kiếm thêm giờ
 
-Quy trình 2 bước sau đây giúp giải quyết triệt để cả 3 rào cản này:
+Khi hết giờ sử dụng trong ngày, vào khung giờ đi ngủ hoặc bị bố mẹ khóa màn hình:
+- Bé **không thể** mở game, YouTube, TikTok hay cài đặt hệ thống.
+- Nhưng trên màn hình khóa của **TQD KidGuard**, bé vẫn được mở **3 quyền tự giác & an toàn**:
+  1. **Làm Toán / Trắc nghiệm Lớp 3** để tự kiếm thêm giờ hợp lệ.
+  2. **Chụp ảnh bài tập / việc nhà đã xong** gửi bố mẹ duyệt thưởng giờ.
+  3. **Gọi 1 chạm cho Bố hoặc Mẹ** và **nhận cuộc gọi đến (GSM + Zalo)**.
 
-#### Bước A1. Mở khóa quyền cài đặt ứng dụng và tạm tắt Play Protect trên Tivi Sony / TCL
+### 2.2 Toán Tư Duy & Trắc Nghiệm Lớp 3 (Chương trình GDPT 2018)
 
-Trước khi tải file APK, phụ huynh thực hiện 2 thao tác chuẩn bị trên Tivi:
+- **Toán Lớp 3 sinh đề vô hạn:** Các dạng phép tính nhân/chia bảng cửu chương mở rộng, tìm `x`, quy đổi đơn vị (`m/dm/cm`, `kg/g`, phút/giờ), chu vi hình vuông/hình chữ nhật, toán đố 2 bước. Bé **nhập đáp án bằng bàn phím số riêng trong app** (loại bỏ thói quen bấm bừa xác suất 25%).
+- **Trắc nghiệm đa môn:** Ngân hàng câu hỏi **Tiếng Anh**, **Tiếng Việt**, **Tự nhiên - Xã hội / Logic** tự động xáo trộn thứ tự câu và đáp án.
+- **Quy tắc thưởng chống cày giờ:**
+  - Trả lời đúng **`≥ 4/5` câu** → Tự động cộng **`+5 phút`** + sao thưởng **`⭐`** ngay lập tức (không cần chờ bố mẹ duyệt tay).
+  - Server khóa **giới hạn tối đa mặc định `+25 phút/ngày`** để bé không "cày" quiz cả ngày.
+  - Nếu làm sai dưới mức đạt → Áp dụng **thời gian chờ `5 phút` (`cooldown`)** mới được thi lại lượt mới.
 
-1. **Bật Tùy chọn nhà phát triển để hiện mục Nguồn không xác định:**
-   - Mở **Cài đặt (Settings)** trên Tivi (biểu tượng bánh răng).
-   - Chọn **Hệ thống (System)** -> **Giới thiệu (About)** (trên một số đời Sony/TCL cũ là *Tùy chọn thiết bị / Device Preferences -> Giới thiệu*).
-   - Kéo xuống dòng cuối cùng **Bản dựng hệ điều hành Android TV (Android TV OS build)** và bấm phím **OK trên điều khiển liên tiếp 7 lần** cho đến khi màn hình báo *"Bạn đã là nhà phát triển"*.
-2. **Tắt cảnh báo chặn của Google Play Protect:**
-   - Mở ứng dụng **Google Play Store (CH Play)** trên Tivi.
-   - Di chuyển lên góc trên bên phải, chọn **Ảnh đại diện tài khoản** -> chọn **Play Protect**.
-   - Chọn biểu tượng **Cài đặt (bánh răng)** và gạt **Tắt** mục *Quét ứng dụng bằng Play Protect*. (Nếu không tắt trước, khi cài APK hệ thống hiện bảng cảnh báo thì bố mẹ chỉ cần bấm vào dòng **Chi tiết khác / More details** -> chọn **Vẫn cài đặt / Install anyway**).
+### 2.3 Camera Chụp Ảnh Bài Tập Nội Bộ (Không thoát ra Thư viện)
 
-#### Bước A2. Chọn 1 trong 3 cách đưa file APK vào Tivi Sony / TCL
+1. Bé bấm nút **📷 Chụp bài tập / việc nhà** (hoặc chạm thẳng vào thẻ nhiệm vụ trong tab `🎯 Kiếm giờ`).
+2. Ứng dụng mở camera dọc riêng ngay trong `TQD KidGuard` (chụp 1 tấm, xem lại, xoay đúng chiều), tự nén JPEG trong RAM còn **`≤ 110 KB`**.
+3. Ảnh **tuyệt đối không lưu ra DCIM / Thư viện ảnh** và không gọi app Camera OEM để tránh lỗ hổng thoát Kiosk.
+4. Bé chọn thẻ gắn nhiệm vụ (hoặc chọn nhanh: *Bài tập Toán*, *Bài Tiếng Việt*, *Dọn phòng / Việc nhà*) rồi bấm **📤 Gửi Bố Mẹ**. Ảnh được gửi lên Cloud (tối đa 3 ảnh / 10 phút chống spam) và báo ngay cho bố mẹ qua Web + Telegram.
 
-Phụ huynh chọn cách thuận tiện nhất với điều kiện sẵn có tại nhà:
+### 2.4 Nghe Gọi Bố/Mẹ 24/7 (GSM & Zalo VoIP An Toàn)
 
-- **Cách 1 (Khuyên dùng, không cần USB, tải trực tiếp trên Tivi bằng ứng dụng Downloader):**
-  1. Trên Tivi Sony/TCL, mở **Google Play Store**, tìm và cài đặt ứng dụng miễn phí **Downloader by AFTVnews** (biểu tượng màu cam).
-  2. Mở ứng dụng **Downloader**, chọn cho phép truy cập bộ nhớ khi được hỏi.
-  3. Tại ô nhập địa chỉ `Enter a URL or Search Term`, nhập chính xác đường dẫn:
-     - Để cài bản chạy ngầm đa năng: `https://tv.tqd.me/download/guard.apk`
-     - Hoặc để cài bản thay màn hình chính TV: `https://tv.tqd.me/download/tv-launcher.apk`
-  4. Bấm **Go**. Ngay khi tải xong (chỉ mất từ 1 đến 2 giây), Tivi sẽ hiện thông báo yêu cầu cấp quyền cài đặt cho Downloader -> bấm **Cài đặt (Settings)** -> bật **Cho phép (Allowed)** cho Downloader -> bấm **Cài đặt (Install)** để hoàn tất.
-
-- **Cách 2 (Bắn file APK từ Điện thoại sang Tivi qua Wi-Fi bằng Send Files to TV):**
-  1. Mở `https://tv.tqd.me` trên điện thoại, bấm `📥 Tải App` để tải file `TQD-KidGuard.apk` về máy.
-  2. Cài ứng dụng **Send Files to TV** (có sẵn trên CH Play của điện thoại Android và CH Play của Tivi Sony/TCL).
-  3. Mở ứng dụng trên Tivi và chọn **Receive (Nhận)**. Mở ứng dụng trên điện thoại, chọn **Send (Gửi)** -> chọn file `TQD-KidGuard.apk` trong thư mục `Download` -> chọn tên Tivi Sony/TCL để truyền sang và bấm cài đặt.
-
-- **Cách 3 (Cài đặt qua cổng USB bằng File Manager+):**
-  1. Tải file `TQD-KidGuard.apk` từ `https://tv.tqd.me` trên máy tính và chép vào USB.
-  2. Cắm USB vào cổng USB mặt bên của Tivi Sony/TCL.
-  3. Mở **Google Play Store** trên Tivi, tải ứng dụng **File Manager+** (biểu tượng thư mục màu vàng).
-  4. Mở **File Manager+**, chọn mục **USB**, bấm vào file `TQD-KidGuard.apk`, cấp quyền *Cài đặt ứng dụng không xác định* cho File Manager+ và bấm **Cài đặt**.
-
-> **Lưu ý riêng cho Tivi TCL / Sony chạy Android 13 hoặc 14 khi bật Trợ năng (B3):** Nếu khi bấm nút **B3** để bật dịch vụ Trợ năng mà Tivi báo *"Cài đặt bị hạn chế" (Restricted settings)*, phụ huynh vào **Cài đặt Tivi -> Ứng dụng -> Xem tất cả ứng dụng -> TQD KidGuard**, kéo xuống cuối chọn **Cho phép cài đặt bị hạn chế (Allow restricted settings)**, sau đó quay lại ứng dụng bấm **B3** là bật được ngay.
+- **Gọi đi 1 chạm:** Hai nút riêng cho **📞 Gọi Bố** và **📞 Gọi Mẹ** dùng `ACTION_CALL` gọi thẳng tới màn hình cuộc gọi `com.android.incallui`. Ứng dụng Danh bạ hệ thống (`com.android.contacts`) bị chặn tuyệt đối để trẻ không đi vòng vào Cài đặt/SMS/Tài khoản.
+- **Nhận cuộc gọi đến mọi lúc:**
+  - Khi máy đang khóa hay ở bất kỳ màn hình nào, nếu có cuộc gọi GSM hoặc cuộc gọi thoại/video Zalo đến, `CallNotificationListenerService` hiển thị ngay **Banner Cuộc Gọi Đến (`✅ Trả lời` | `❌ Từ chối`)** nằm gọn dưới thanh trạng thái.
+  - Khi đang trong màn hình cuộc gọi GSM (`com.android.incallui`) hoặc Zalo Call (`zm.voip.ui.incall`), màn hình khóa tự động ẩn để bé nghe nói chuyện bình thường.
+  - **Tính giờ công bằng & chống lách:** Cuộc gọi **GSM tạm dừng đồng hồ đếm ngược**. Cuộc gọi **Zalo được miễn phí mặc định `10 phút/cuộc`** (trên web chỉnh được `0–60 phút`), hết mốc miễn phí mới tính vào giờ sử dụng; đồng thời không dùng `AudioManager` để tránh lỗ hổng bật mic chat trong Roblox/Free Fire làm đứng đồng hồ.
 
 ---
 
-### Nhóm B. Tivi Samsung (Tizen OS) và Tivi LG (webOS) cùng giải pháp triệt để
+## Phần 3. Bảng Điều Khiển Phụ Huynh 4 Tab Trên `https://tv.tqd.me`
 
-Nhiều phụ huynh tìm cách chép file `.apk` vào USB để cắm lên Tivi Samsung hoặc LG nhưng Tivi không nhận diện được file. Nguyên nhân nằm ở nền tảng phần cứng và hệ điều hành:
+Giao diện Web PWA cho bố mẹ được gom gọn thành **4 tab chính ở thanh dưới cùng**:
 
-- **Tivi Samsung** chạy hệ điều hành độc quyền **Tizen OS** (chỉ sử dụng gói ứng dụng `.tpk` / `.wgt`).
-- **Tivi LG** chạy hệ điều hành độc quyền **webOS** (chỉ sử dụng gói ứng dụng `.ipk`).
-
-Vì hai dòng Tivi này **không chạy hệ điều hành Android**, bản thân Tivi Samsung và LG không thể cài đặt trực tiếp bất kỳ file `.apk` nào. Để quản lý con trên Tivi Samsung hoặc LG, phụ huynh có 2 phương án thực tế sau:
-
-#### Phương án 1. Gắn thêm Android TV Box hoặc Google TV Stick vào cổng HDMI và khóa cổng gốc
-
-Giải pháp này giúp bố mẹ sử dụng trọn vẹn mọi tính năng của **TQD KidGuard** (`https://tv.tqd.me`) trên Tivi Samsung và LG với chi phí thấp và độ ổn định cao nhất:
-
-1. **Chuẩn bị thiết bị:** Sử dụng một đầu thu **Android TV Box** hoặc **Google TV Stick** cắm vào cổng `HDMI 1` của Tivi Samsung/LG (ví dụ: *Xiaomi TV Box S / Mi TV Stick, Onn Google TV 4K, Mecool, FPT Play Box, ViettelTV Box*).
-2. **Cài đặt TQD KidGuard lên Android Box:** Thực hiện cài đặt `TQD-KidGuard.apk` (hoặc `TQD-TV-Launcher.apk`) và ghép nối mã 6 số lên đầu thu Android Box như hướng dẫn ở Phần 1.
-3. **Cấu hình Tivi Samsung/LG luôn khởi động thẳng vào cổng HDMI của Android Box:**
-   - **Trên Tivi Samsung:** Vào **Cài đặt (Settings) -> Tổng quát (General) -> Tính năng thông minh (Smart Features)** -> **Tắt** mục *Tự chạy Smart Hub (Autorun Smart Hub)* và **Bật** mục *Tự chạy nguồn cuối (Autorun Last App / Last Input)*. Khi đó, mỗi lần bấm nút nguồn bật Tivi, màn hình sẽ vào thẳng giao diện của Android Box thay vì màn hình Tizen của Samsung.
-   - **Trên Tivi LG:** Vào **Cài đặt -> Cài đặt chung -> Hệ thống -> Cài đặt bổ sung -> Cài đặt màn hình chính** -> tắt *Khởi chạy tự động Trang chủ* để Tivi giữ nguyên cổng `HDMI 1` khi bật máy.
-4. **Khóa ứng dụng gốc trên Tivi Samsung/LG bằng mã PIN và cất điều khiển gốc:**
-   - Để tránh việc trẻ tự chuyển về hệ điều hành Tizen của Samsung xem YouTube lách kiểm soát, phụ huynh vào mục **Apps** trên Tivi Samsung -> chọn biểu tượng **Cài đặt (bánh răng)** ở góc trên phải -> chọn ứng dụng **YouTube / Trình duyệt** -> bấm **Khóa (Lock)** bằng mã PIN của Tivi (đổi mã PIN mặc định `0000` tại *Cài đặt -> Tổng quát -> Trình quản lý hệ thống -> Thay đổi mã PIN*).
-   - Cất điều khiển gốc của Tivi Samsung/LG và chỉ để lại chiếc điều khiển của Android Box (có hỗ trợ nút Nguồn HDMI-CEC tắt/bật chung cả Tivi).
-
-Với cách thiết lập này, toàn bộ nội dung con xem trên chiếc Tivi Samsung/LG đều đi qua Android Box và nằm dưới sự kiểm soát trực tuyến của bố mẹ trên `https://tv.tqd.me`.
-
-#### Phương án 2. Sử dụng tính năng khóa ứng dụng nội bộ trên Tivi Samsung và LG
-
-Nếu gia đình chưa trang bị Android TV Box, phụ huynh vẫn có thể giới hạn con ngay trên điều khiển Tivi tại nhà:
-
-- **Trên Tivi Samsung (Tizen OS):** Vào **Cài đặt -> Tổng quát -> Trình quản lý hệ thống -> Thay đổi mã PIN** (đổi từ `0000` sang mã riêng của bố mẹ). Sau đó mở **Smart Hub -> Apps -> Cài đặt (góc trên phải)** -> chọn từng ứng dụng (YouTube, Netflix, Trình duyệt web) và chọn **Khóa (Lock)**. Mỗi khi trẻ muốn mở YouTube sẽ bắt buộc phải có người lớn nhập mã PIN.
-- **Trên Tivi LG (webOS):** Vào **Cài đặt (Settings) -> Cài đặt chung (General) -> Hệ thống (System) -> An toàn (Safety)** -> gạt **Bật** chế độ An toàn -> chọn **Khóa ứng dụng (Application Locks)** và tích chọn khóa YouTube cùng trình duyệt web bằng mã PIN.
+| Tab | Tên hiển thị | Chức năng chính |
+| :--- | :--- | :--- |
+| **Tab 1** | **🎛️ Tổng quan** | Chọn nhanh thiết bị (Điện thoại / Tablet / TV); xem **Con đang mở app / xem video gì** theo thời gian thực; xem & **sửa trực tiếp số phút còn lại hôm nay**; **Hẹn giờ khóa (`3p..30p`)**; **🔒 Khóa ngay / 🔓 Mở khóa**; gửi **Lời nhắn nổi** lên màn hình của con. |
+| **Tab 2** | **🔔 Duyệt & Học** | **Hộp duyệt ảnh bài tập của bé:** Xem ảnh thu nhỏ, bấm vào để phóng to toàn màn hình (Lightbox), duyệt thưởng **`+10p / +15p / +20p / +30p`** kèm lời khen hoặc từ chối **`❌ Chụp lại`** kèm nhắc nhở. Bên dưới là hộp **Xin thêm giờ**, danh sách **Nhiệm vụ thưởng giờ**, thống kê điểm/sao **Quiz Lớp 3** và bật/tắt mức thưởng + giới hạn ngày. |
+| **Tab 3** | **📱 Ứng dụng** | Đặt **Giới hạn giờ dùng/ngày**, **Khung giờ đi ngủ** (mặc định `21:30–06:30`), **Nhắc nghỉ mắt 20-20-20**; cấu hình **2 số điện thoại Bố & Mẹ** + tên nút hiển thị; bật/tắt **Cho phép nghe gọi Zalo** và **Số phút miễn phí mỗi cuộc Zalo**; bật/tắt các công cụ an toàn; **Chặn / Cho phép từng ứng dụng** hoặc bấm 1 chạm **🚫 Khóa toàn bộ Game & TikTok**. |
+| **Tab 4** | **📊 Thống kê** | Xem biểu đồ thời gian sử dụng trong ngày; kiểm tra **Khiên Chống Thoát (Cấp 1/2/3)** & danh sách quyền còn thiếu; quản lý **Hồ sơ Bố Mẹ & Bé**, **Đổi PIN**, **Cài đặt Telegram duyệt ảnh 1 chạm**, kích hoạt **License**, tải APK và bấm **🔄 Cập nhật OTA từ xa** cho điện thoại/tablet. |
 
 ---
 
-## Phần 4. Bảng xử lý nhanh các tình huống thường gặp (FAQ)
+## Phần 4. Thiết Lập Telegram Bot Duyệt Ảnh Bài Tập 1 Chạm
 
-- **Nhập mã 6 số trên web báo *"Không tìm thấy thiết bị"*:** Do Tivi hoặc Máy tính bảng chưa kết nối Wi-Fi khi mở ứng dụng lần đầu. Hãy kiểm tra Wi-Fi trên máy của con, mở lại ứng dụng **TQD KidGuard** để dòng trạng thái dưới mã 6 số hiện chữ `● Đã kết nối máy chủ Cloud`, sau đó bấm ghép nối lại trên web.
-- **Đã khóa ứng dụng trên web nhưng con bấm vào trên Máy tính bảng vẫn mở được:** Do quyền **Dịch vụ Trợ năng (B3)** trên Máy tính bảng chưa được bật hoặc bị hệ thống thu hồi. Hãy mở ứng dụng **TQD KidGuard** trên Máy tính bảng, kiểm tra dòng **B3**: nếu đang màu cam thì bấm vào nút **B3** để gạt bật lại **TQD KidGuard** trong phần Trợ năng.
-- **Trên web không thấy hiện tên phần mềm đang mở:** Do chưa cấp quyền đọc trạng thái ứng dụng (**B1**) trên thiết bị. Hãy mở ứng dụng **TQD KidGuard** trên máy của con, bấm nút **B1** và bật quyền truy cập dữ liệu sử dụng cho ứng dụng.
-- **Quên mã PIN mở khóa màn hình khi thiết bị đang bị khóa:** Mở `https://tv.tqd.me` trên điện thoại -> bấm thẳng nút `🔓 Mở Khóa` màu xanh lá để mở máy ngay lập tức, hoặc bấm `🔑 Đổi PIN` trên đầu trang web để đặt lại mã PIN mới.
-- **Muốn chuyển giao diện Tivi từ chế độ đầy đủ sang chế độ gọn gàng (chỉ kiểm soát & khóa):** Trên `https://tv.tqd.me`, bấm nút `⚙️ Thiết bị` ở góc trên phải -> tại mục **Giao diện quản lý trên Web**, chọn chế độ gọn gàng rồi bấm `💾 Lưu Thay Đổi`.
+Khi bật Telegram, mỗi lần bé gửi ảnh bài tập từ `HomeworkCameraActivity`, bot sẽ gửi ảnh trực tiếp kèm 3 nút bấm ngay trong tin nhắn Telegram: **`[✅ +15p]`**, **`[✅ +30p]`**, **`[❌ Chụp lại]`**.
+
+1. Mở Telegram, tìm **`@BotFather`**, gửi lệnh `/newbot`, đặt tên bot và lấy **`<BOT_TOKEN>`**.
+2. Nhắn một tin bất kỳ vào bot mới tạo (hoặc thêm bot vào nhóm gia đình), lấy **`<CHAT_ID>`** của bạn/nhóm.
+3. Mở [`https://tv.tqd.me`](https://tv.tqd.me) → **Tab 4 (`📊 Thống kê`)** → mục **Cài đặt Telegram**, dán `Bot Token` và `Chat ID` rồi bấm **Lưu**.
+4. **Cơ chế bảo mật:**
+   - Bot Token và Chat ID được lưu riêng theo từng tài khoản phụ huynh trong Cloudflare D1 (không lưu trong mã nguồn hay Git).
+   - Server tự động gọi `setWebhook` với đường dẫn chứa mã bí mật băm từ token (`sha256(botToken).slice(0, 24)`).
+   - Ảnh bài tập chỉ lưu tạm tối đa **7 ngày** (tự động dọn dẹp) và route `/api/proofs/:id/image` bắt buộc xác thực đúng phiên phụ huynh sở hữu thiết bị.
+
+> [!CAUTION]
+> Tuyệt đối không chia sẻ hoặc dán `<BOT_TOKEN>` lên nhóm công khai, README, Git commit hay file log.
+
+---
+
+## Phần 5. Cập Nhật OTA Tự Động, Keystore Cố Định & Chế Độ Bảo Trì
+
+### 5.1 Tự động cập nhật OTA
+- Khi có phiên bản mới trên `https://tv.tqd.me/api/app/latest`, ứng dụng tự tải file `.apk`, kiểm tra khớp **SHA-256** trước khi cài qua `PackageInstaller`.
+- Bố mẹ có thể bấm **Cập nhật ngay** trên App (trong Menu PIN) hoặc kích hoạt từ xa trên Web (Tab `📊 Thống kê`).
+- Từ **v4.0** trở đi, `KidsGuardService` tự động ẩn màn hình khóa khi `PackageInstaller` đang chạy cài đặt OTA (`update_bypass_until_ms`), đảm bảo quá trình cập nhật không bị Kiosk kéo về Home.
+
+### 5.2 Keystore phát hành cố định
+- `phone-kids` bản `v4.0#9` trở đi hỗ trợ đọc keystore cố định ngoài Git (`phone-kids/keystore.properties` hoặc biến môi trường `TQD_KEYSTORE_*`) với thời hạn chứng chỉ 25 năm.
+- Nhờ dùng chung một chữ ký giữa các lần build, mọi bản OTA tương lai đều **cài đè mượt mà không cần gỡ app**.
+- **Lưu ý nâng cấp từ bản cũ (`≤ v3.6`) sang `v4.0`:** Nếu bản cũ trên máy từng ký bằng `debug.keystore` khác máy tính, Android sẽ báo khác chữ ký (`INSTALL_FAILED_UPDATE_INCOMPATIBLE` / `STATUS_FAILURE_INCOMPATIBLE`). Phụ huynh chỉ cần gỡ bản cũ **1 lần duy nhất** (xem mục 7 bên dưới) rồi cài bản `v4.0`; mã ghép 6 số và lịch sử theo `ANDROID_ID` vẫn giữ nguyên.
+
+### 5.3 Menu PIN Bố Mẹ & Chế độ Bảo trì
+- Trên màn hình trẻ em, chạm biểu tượng ổ khóa hoặc mở cài đặt nâng cao → nhập **Mã PIN Bố Mẹ**.
+- Tại đây phụ huynh có thể: kiểm tra chi tiết từng quyền (bao gồm **Notification Access** và **Kiosk Shield Tier 1/2/3**), tạm thoát về màn hình Home gốc để cài app/chỉnh máy, kiểm tra/cài cập nhật OTA, hoặc **Tắt Device Admin (Chống gỡ)** an toàn trước khi cần gỡ app thủ công.
+
+---
+
+## Phần 6. Hướng Dẫn Cài Đặt Theo Từng Hãng Điện Thoại & Tivi
+
+### 6.1 Điện thoại Android (Huawei, Samsung, Xiaomi, OPPO/Realme, Vivo)
+
+- **Huawei / Honor (EMUI / HarmonyOS):** *PowerGenie* rất hay đóng ứng dụng chạy nền. Vào **Cài đặt → Pin → Khởi chạy ứng dụng → TQD KidGuard** → Tắt *Quản lý tự động*, bật tay cả 3 công tắc (**Tự khởi chạy**, **Khởi chạy liên kết**, **Chạy nền**). Nếu muốn dùng `adb uninstall`, cần hủy **Ứng dụng quản trị thiết bị** trong *Cài đặt → Bảo mật → Cài đặt khác* trước.
+- **Samsung (One UI):** Vào **Cài đặt → Pin → Giới hạn sử dụng nền → Ứng dụng không bao giờ ngủ** → thêm `TQD KidGuard`. Trên **Android 13+**, nếu nút bật Trợ năng bị mờ (*Cài đặt bị hạn chế*), vào **Cài đặt → Ứng dụng → TQD KidGuard → menu `⋮` góc phải → Cho phép cài đặt bị hạn chế**.
+- **Xiaomi / Redmi / POCO (MIUI / HyperOS):** Bật **Tự khởi chạy (Autostart)**, **Tiết kiệm pin = Không hạn chế**, khóa app trong Đa nhiệm và cấp **Hiển thị cửa sổ bật lên khi chạy trong nền**.
+- **OPPO / Realme / OnePlus & Vivo:** Bật *Cho phép hoạt động nền* + *Tự khởi chạy*, tắt *Thanh bên thông minh (Smart Sidebar)* trên ColorOS.
+
+### 6.2 Smart TV / Google TV (Sony, TCL, Xiaomi, Casper, Coocaa...)
+
+1. **Mở nguồn không xác định & tắt Play Protect tạm thời:**
+   - Vào **Cài đặt TV → Hệ thống → Giới thiệu** → bấm **OK** 7 lần vào dòng *Bản dựng Android TV OS* để mở Tùy chọn nhà phát triển.
+   - Mở **Google Play Store → Ảnh đại diện → Play Protect → ⚙ → Tắt quét Play Protect** (hoặc khi cài bấm *Chi tiết khác → Vẫn cài đặt*).
+2. **Đưa APK vào TV bằng 1 trong 3 cách:**
+   - **Downloader (Khuyên dùng):** Cài *Downloader by AFTVnews* từ CH Play, nhập `https://tv.tqd.me/tv.apk` (hoặc `/tablet.apk`) → **Go** → **Install**.
+   - **Send Files to TV:** Cài app cùng tên trên cả điện thoại và TV để bắn file APK qua Wi-Fi.
+   - **USB + File Manager+:** Chép APK vào USB rồi cài qua *File Manager+* tải từ CH Play.
+3. **Android TV 13/14 bị "Cài đặt bị hạn chế" khi bật Trợ năng:** Vào **Cài đặt TV → Ứng dụng → TQD KidGuard → Cho phép cài đặt bị hạn chế**.
+
+### 6.3 Tivi Samsung (Tizen OS) & Tivi LG (webOS)
+
+Tivi Samsung (Tizen `.tpk`) và LG (webOS `.ipk`) **không chạy Android** nên không cài trực tiếp file `.apk`. Gia đình chọn 1 trong 2 phương án:
+1. **Khuyên dùng — Gắn Android TV Box / Google TV Stick qua cổng `HDMI 1`:** Cài `TQD KidGuard` lên Box, bật tự khởi động vào nguồn HDMI cuối trên Tivi Samsung/LG, khóa YouTube/Trình duyệt gốc trên Tivi bằng mã PIN và cất điều khiển gốc của Tivi.
+2. **Dùng khóa ứng dụng có sẵn trên Tivi:** Đổi mã PIN mặc định (`0000`) trong phần Cài đặt hệ thống của Tivi Samsung/LG rồi đặt **Khóa ứng dụng (App Lock)** lên YouTube & Trình duyệt.
+
+---
+
+## Phần 7. Bảng Xử Lý Sự Cố Thường Gặp (FAQ)
+
+| Triệu chứng / Thông báo lỗi | Nguyên nhân | Cách xử lý chuẩn |
+| :--- | :--- | :--- |
+| **Nhập mã 6 số báo *"Không tìm thấy thiết bị"*** | Máy con chưa có Wi-Fi/4G lúc mới mở app | Kiểm tra mạng trên máy con, kéo làm mới lại app để kết nối Cloud rồi ghép lại. |
+| **Có cuộc gọi Zalo đến nhưng không hiện banner khi khóa** | Chưa bật quyền đọc thông báo cho `CallNotificationListenerService` | Vào Menu PIN → kiểm tra mục **Quyền Thông báo cuộc gọi**, hoặc cấp `Notification Access` trong Cài đặt máy cho `TQD KidGuard`. |
+| **Nút Gọi Bố / Mẹ bấm không gọi được** | Chưa nhập số điện thoại ở Tab 3 Web hoặc chưa cấp quyền `CALL_PHONE` | Nhập số điện thoại Bố/Mẹ trên `tv.tqd.me` (Tab `📱 Ứng dụng`) → Lưu; cấp quyền Điện thoại trên máy con. |
+| **Chụp ảnh bài tập báo lỗi Camera** | Chưa cấp quyền `CAMERA` | Vào Menu PIN hoặc Cài đặt ứng dụng → Cấp quyền **Máy ảnh** cho `TQD KidGuard`. |
+| **OTA báo *"Khác chữ ký APK với bản cũ"*** (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) | Bản cũ trên máy được ký bằng keystore khác với release keystore v4.0 | Gỡ bản cũ 1 lần rồi cài lại bản v4.0 (`device_id` và mã 6 số tự giữ nguyên). Từ v4.0 trở đi sẽ tự OTA bình thường. |
+| **`adb uninstall` báo `DELETE_FAILED_DEVICE_POLICY_MANAGER`** | App đang được bật **Device Admin** (chống trẻ tự gỡ) | Vào Menu PIN Bố Mẹ tắt Device Admin, hoặc vào **Cài đặt điện thoại → Bảo mật → Ứng dụng quản trị thiết bị → TQD KidGuard → Hủy kích hoạt**, sau đó gỡ bình thường. |
+| **Đã khóa app trên web nhưng con vẫn mở được** | Quyền **Trợ năng** bị tắt hoặc Huawei/Xiaomi tắt tiến trình nền | Bật lại `KioskAccessibilityService` và tắt tối ưu pin / bật Tự khởi chạy cho `TQD KidGuard`. |
+| **Quên mã PIN mở khóa trên máy con** | Quên mã PIN cũ đã đặt | Mở `https://tv.tqd.me` trên điện thoại bố mẹ → bấm **🔓 Mở Khóa** từ xa hoặc **🔑 Đổi PIN** để đồng bộ PIN mới ngay lập tức. |
