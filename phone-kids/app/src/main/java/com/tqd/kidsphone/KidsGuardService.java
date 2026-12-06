@@ -38,6 +38,8 @@ public final class KidsGuardService extends Service {
     public static final String ACTION_ENTER_PARENT_MODE = "com.tqd.kidsphone.ENTER_PARENT_MODE";
     public static final String ACTION_EVALUATE_NOW = "com.tqd.kidsphone.EVALUATE_NOW";
     public static final String ACTION_ESCAPE_BLOCKED = "com.tqd.kidsphone.ESCAPE_BLOCKED";
+    public static final String ACTION_INCOMING_CALL = "com.tqd.kidsphone.INCOMING_CALL";
+    public static final String ACTION_CALL_STATE_CHANGED = "com.tqd.kidsphone.CALL_STATE_CHANGED";
     public static final String ACTION_UPDATE_UI = "com.tqd.kidsphone.UI_UPDATED";
     public static final String EXTRA_BLOCKED_PKG = "blocked_pkg";
     private static final String CHANNEL_ID = "tqd_kids_guard_channel";
@@ -70,6 +72,8 @@ public final class KidsGuardService extends Service {
     private volatile long lastEscapeBannerMs = 0L;
     private volatile long lastSvcRecordedAtMs = 0L;
     private volatile String lastSvcRecordedTarget = "";
+    private volatile boolean warned5MinCycle = false;
+    private volatile boolean warned1MinCycle = false;
 
     private final Runnable tickTask = new Runnable() {
         @Override
@@ -162,6 +166,15 @@ public final class KidsGuardService extends Service {
                     triggerSyncAsync();
                 }
                 notifyUiUpdated();
+            } else if (ACTION_INCOMING_CALL.equals(act)) {
+                CallStateTracker.PendingIncomingCall pending = CallStateTracker.getPendingIncomingCall();
+                if (pending != null && store.isPaired() && store.isSubscriptionActive() && !store.isParentMode()) {
+                    overlay.showIncomingCallBanner(pending);
+                } else {
+                    overlay.hideIncomingCallBanner();
+                }
+            } else if (ACTION_CALL_STATE_CHANGED.equals(act)) {
+                evaluateState();
             }
         }
         return START_STICKY;
@@ -173,6 +186,7 @@ public final class KidsGuardService extends Service {
         mainHandler.removeCallbacks(tickTask);
         overlay.hideLock();
         overlay.hideBanner();
+        overlay.hideIncomingCallBanner();
         overlay.hideStatusBarShield();
         netExecutor.shutdownNow();
         super.onDestroy();
@@ -198,6 +212,7 @@ public final class KidsGuardService extends Service {
         store.setManualLocked(false, "");
         store.setCountdownEndMs(0L);
         overlay.hideLock();
+        overlay.hideIncomingCallBanner();
         overlay.hideStatusBarShield();
         KidDeviceAdminReceiver.clearKidsDeviceOwnerPolicies(this);
         lastDeviceOwnerSig = "CLEARED";
@@ -334,6 +349,7 @@ public final class KidsGuardService extends Service {
         boolean locked = store.isManualLocked()
                 || (!tempUnlocked && (store.isCurrentlyBedtime() || store.getRemainingSec() <= 0));
         return locked + "|" + tempUnlocked + "|" + store.isStrictWhitelist()
+                + "|" + store.isAllowZaloCalls()
                 + "|" + store.getAllowedPackages().toString()
                 + "|" + store.getBlockedPackages().toString();
     }
@@ -368,6 +384,7 @@ public final class KidsGuardService extends Service {
         // Only enforce & count down when paired AND parent subscription is active AND not in Parent Mode
         if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) {
             overlay.hideLock();
+            overlay.hideIncomingCallBanner();
             overlay.hideStatusBarShield();
             if (KidDeviceAdminReceiver.isDeviceOwnerActive(this)
                     && (!"CLEARED".equals(lastDeviceOwnerSig) || KidDeviceAdminReceiver.isInLockTaskMode(this))) {
@@ -407,7 +424,16 @@ public final class KidsGuardService extends Service {
             }
         }
 
-        if (screenOn && !store.isManualLocked() && !overlay.isLockVisible() && !UsageTracker.isPhoneCallPackage(fgPkg)) {
+        boolean inGsmCall = CallStateTracker.isCurrentlyInGsmCall(fgPkg);
+        boolean inZaloCall = CallStateTracker.isCurrentlyInZaloCall(fgPkg, store);
+        boolean inAllowedCall = inGsmCall || inZaloCall;
+        if (!inZaloCall) {
+            CallStateTracker.clearZaloSessionIfNeeded();
+        }
+        boolean pauseTimerForCall = inGsmCall
+                || (inZaloCall && CallStateTracker.getZaloCallElapsedSec() < store.getZaloFreeCallMin() * 60L);
+
+        if (screenOn && !store.isManualLocked() && !overlay.isLockVisible() && !pauseTimerForCall) {
             secondAccMs += delta;
             if (secondAccMs >= 1000L) {
                 int decSec = (int) (secondAccMs / 1000L);
@@ -415,6 +441,25 @@ public final class KidsGuardService extends Service {
                 int remBefore = store.getRemainingSec();
                 int remAfter = store.decrementRemainingSec(decSec);
                 store.incrementUsedActiveSec(decSec);
+                if (remAfter > 360) warned5MinCycle = false;
+                if (remAfter > 90) warned1MinCycle = false;
+                if (!warned5MinCycle && remAfter <= 300 && remAfter > 240) {
+                    warned5MinCycle = true;
+                    overlay.showBanner(
+                            "⏱️ Còn 5 phút nữa thôi con nhé!",
+                            "Hãy lưu lại tiến độ hoặc chuẩn bị hoàn tất việc đang làm.",
+                            "#1E3A8A",
+                            7000L
+                    );
+                } else if (!warned1MinCycle && remAfter <= 60 && remAfter > 0) {
+                    warned1MinCycle = true;
+                    overlay.showBanner(
+                            "⏳ Còn 1 phút là hết giờ!",
+                            "Chuẩn bị nghỉ mắt hoặc làm bài tập để kiếm thêm giờ nhé.",
+                            "#B45309",
+                            8000L
+                    );
+                }
                 if ((remBefore / 60) != (remAfter / 60) || now - lastNotifUpdateMs >= 10000L) {
                     lastNotifUpdateMs = now;
                     updateNotification();
@@ -494,8 +539,20 @@ public final class KidsGuardService extends Service {
             }
         }
 
+        // Always allow active GSM or Zalo VoIP call UI (even when locked, bedtime, or quota == 0)
+        if (inAllowedCall) {
+            overlay.hideLock();
+            overlay.hideIncomingCallBanner();
+            return;
+        }
+
         if (store.isManualLocked()) {
-            if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !UsageTracker.isPhoneCallPackage(fgPkg)) {
+            if (getPackageName().equals(fgPkg)) {
+                overlay.hideLock();
+                notifyUiUpdated();
+                return;
+            }
+            if (!fgPkg.isEmpty()) {
                 bringKidsHomeToFront();
             }
             String msg = store.getLockReason().isEmpty() ? "Bố mẹ đang khóa máy tạm thời" : store.getLockReason();
@@ -504,7 +561,12 @@ public final class KidsGuardService extends Service {
         }
 
         if (!tempUnlocked && store.isCurrentlyBedtime()) {
-            if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !UsageTracker.isPhoneCallPackage(fgPkg)) {
+            if (getPackageName().equals(fgPkg)) {
+                overlay.hideLock();
+                notifyUiUpdated();
+                return;
+            }
+            if (!fgPkg.isEmpty()) {
                 bringKidsHomeToFront();
             }
             overlay.showLock("🌙 Đang trong giờ đi ngủ", "", "");
@@ -512,7 +574,12 @@ public final class KidsGuardService extends Service {
         }
 
         if (!tempUnlocked && store.getRemainingSec() <= 0) {
-            if (!fgPkg.isEmpty() && !fgPkg.equals(getPackageName()) && !UsageTracker.isPhoneCallPackage(fgPkg)) {
+            if (getPackageName().equals(fgPkg)) {
+                overlay.hideLock();
+                notifyUiUpdated();
+                return;
+            }
+            if (!fgPkg.isEmpty()) {
                 bringKidsHomeToFront();
             }
             overlay.showLock("⏳ Đã hết thời gian sử dụng hôm nay", "", "");
@@ -521,7 +588,6 @@ public final class KidsGuardService extends Service {
 
         if (!tempUnlocked && !fgPkg.isEmpty() && !safePkgs.contains(fgPkg)) {
             boolean allowedByTool = (store.isToolEnabled("calculator", true) && fgPkg.contains("calculator"))
-                    || (store.isToolEnabled("camera", false) && fgPkg.contains("camera"))
                     || (store.isToolEnabled("clock", true) && (fgPkg.contains("deskclock") || fgPkg.contains("clock")));
             if (!allowedByTool) {
                 if (store.isStrictWhitelist()) {
@@ -598,6 +664,14 @@ public final class KidsGuardService extends Service {
             store.setSubscriptionActive(res.optBoolean("subscriptionActive", true));
             store.setPolicyJson(res.optJSONObject("policy"));
             store.setRewardsSummary(res.optJSONArray("openRewards"));
+            store.setPendingProofsCount(res.optInt("pendingProofsCount", 0));
+
+            JSONObject qt = res.optJSONObject("quizToday");
+            if (qt != null) {
+                store.setQuizEarnedTodayMin(qt.optInt("earnedMin", 0));
+                store.setQuizStarsTotal(qt.optInt("starsTotal", 0));
+                store.setQuizCooldownUntilMs(qt.optLong("cooldownUntilMs", 0L));
+            }
 
             JSONObject rel = res.optJSONObject("latestRelease");
             if (rel != null) {
@@ -849,6 +923,7 @@ public final class KidsGuardService extends Service {
             boolean isHome = UsageTracker.isDefaultHomeLauncher(this);
             boolean hasUsage = UsageTracker.hasUsageAccess(this);
             boolean hasOverlay = UsageTracker.canDrawOverlays(this);
+            boolean hasNotif = CallNotificationListenerService.isServiceEnabled(this);
             boolean canInstall = AppUpdater.canRequestPackageInstalls(this);
             int tier = isOwner ? 3 : ((hasAcc && isAdmin) ? 2 : 1);
 
@@ -859,6 +934,7 @@ public final class KidsGuardService extends Service {
             kh.put("isDefaultHome", isHome);
             kh.put("hasUsageAccess", hasUsage);
             kh.put("hasOverlay", hasOverlay);
+            kh.put("hasNotificationAccess", hasNotif);
             kh.put("canInstallUpdates", canInstall);
             kh.put("escapeAttemptsToday", store.getEscapeAttemptsToday());
             kh.put("lastEscapeAttempt", store.getLastEscapeAttempt());

@@ -208,6 +208,9 @@ public final class DeviceStore {
     public long getSettingsBypassUntilMs() { return sp.getLong("settings_bypass_until_ms", 0L); }
     public void setSettingsBypassUntilMs(long ts) { sp.edit().putLong("settings_bypass_until_ms", ts).apply(); }
 
+    public long getCameraPermBypassUntilMs() { return sp.getLong("camera_perm_bypass_until_ms", 0L); }
+    public void setCameraPermBypassUntilMs(long ts) { sp.edit().putLong("camera_perm_bypass_until_ms", ts).apply(); }
+
     public int getLatestVersionCode() { return sp.getInt("latest_ver_code", 0); }
     public void setLatestVersionCode(int v) { sp.edit().putInt("latest_ver_code", Math.max(0, v)).apply(); }
 
@@ -354,10 +357,108 @@ public final class DeviceStore {
         return getPolicyJson().optString("parentPhone", "").trim();
     }
 
+    public String getParentPhone2() {
+        return getPolicyJson().optString("parentPhone2", "").trim();
+    }
+
+    public String getParentLabel1() {
+        String lbl = getPolicyJson().optString("parentPhoneLabel1", "Bố").trim();
+        return lbl.isEmpty() ? "Bố" : lbl;
+    }
+
+    public String getParentLabel2() {
+        String lbl = getPolicyJson().optString("parentPhoneLabel2", "Mẹ").trim();
+        return lbl.isEmpty() ? "Mẹ" : lbl;
+    }
+
+    public boolean isAllowZaloCalls() {
+        return getPolicyJson().optBoolean("allowZaloCalls", true);
+    }
+
+    public int getZaloFreeCallMin() {
+        return Math.max(0, Math.min(60, getPolicyJson().optInt("zaloFreeCallMin", 10)));
+    }
+
+    public List<String> getZaloCallClassPatterns() {
+        List<String> out = new ArrayList<>();
+        JSONArray arr = getPolicyJson().optJSONArray("zaloCallClasses");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String p = arr.optString(i, "").trim().toLowerCase(Locale.US);
+                if (!p.isEmpty()) out.add(p);
+            }
+        }
+        if (out.isEmpty()) {
+            out.add("zm.voip.ui.incall");
+            out.add("zmincallactivity");
+            out.add("groupcallactivity");
+        }
+        return out;
+    }
+
     public boolean isToolEnabled(String key, boolean defaultVal) {
+        if ("camera".equals(key)) return false;
         JSONObject tools = getPolicyJson().optJSONObject("kidsTools");
         if (tools == null) return defaultVal;
         return tools.optBoolean(key, defaultVal);
+    }
+
+    public int getChildGrade() {
+        return Math.max(1, Math.min(9, getPolicyJson().optInt("childGrade", 3)));
+    }
+
+    public boolean isQuizEnabled() {
+        return getPolicyJson().optBoolean("quizEnabled", true) && isToolEnabled("quiz", true);
+    }
+
+    public boolean isProofCameraEnabled() {
+        return getPolicyJson().optBoolean("proofCameraEnabled", true) && isToolEnabled("homeworkCamera", true);
+    }
+
+    public int getQuizBonusMin() {
+        return Math.max(1, Math.min(30, getPolicyJson().optInt("quizBonusMinutes", 5)));
+    }
+
+    public int getQuizDailyCapMin() {
+        return Math.max(0, Math.min(120, getPolicyJson().optInt("quizDailyCapMinutes", 25)));
+    }
+
+    public int getQuizFailCooldownMin() {
+        return Math.max(1, Math.min(30, getPolicyJson().optInt("quizFailCooldownMin", 5)));
+    }
+
+    public int getQuizEarnedTodayMin() {
+        ensureQuotaDay();
+        return Math.max(0, sp.getInt("quiz_earned_today_min", 0));
+    }
+
+    public void setQuizEarnedTodayMin(int min) {
+        ensureQuotaDay();
+        sp.edit().putInt("quiz_earned_today_min", Math.max(0, min)).apply();
+    }
+
+    public int getQuizStarsTotal() {
+        return Math.max(0, sp.getInt("quiz_stars_total", 0));
+    }
+
+    public void setQuizStarsTotal(int stars) {
+        sp.edit().putInt("quiz_stars_total", Math.max(0, stars)).apply();
+    }
+
+    public long getQuizCooldownUntilMs() {
+        return Math.max(0L, sp.getLong("quiz_cooldown_until_ms", 0L));
+    }
+
+    public void setQuizCooldownUntilMs(long ts) {
+        sp.edit().putLong("quiz_cooldown_until_ms", Math.max(0L, ts)).apply();
+    }
+
+    public int getPendingProofsCount() {
+        return Math.max(0, sp.getInt("pending_proofs_count", 0));
+    }
+
+    public void setPendingProofsCount(int count) {
+        sp.edit().putInt("pending_proofs_count", Math.max(0, count)).apply();
     }
 
     public boolean isCurrentlyBedtime() {
@@ -395,6 +496,14 @@ public final class DeviceStore {
 
     public void setRewardsSummary(JSONArray arr) {
         sp.edit().putString("rewards_json", arr != null ? arr.toString() : "[]").apply();
+    }
+
+    public JSONArray getOpenRewardsJson() {
+        try {
+            return new JSONArray(sp.getString("rewards_json", "[]"));
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
     }
 
     public List<String> getOpenRewardTitles() {

@@ -163,6 +163,55 @@ public final class ApiClient {
         }
     }
 
+    public static JSONObject submitProof(
+            DeviceStore store,
+            long rewardId,
+            String title,
+            String note,
+            String photoBase64
+    ) {
+        try {
+            if (store.getDeviceToken().isEmpty()) {
+                registerDevice(store);
+            }
+            JSONObject body = new JSONObject();
+            body.put("deviceId", store.getDeviceId());
+            body.put("deviceToken", store.getDeviceToken());
+            body.put("rewardId", rewardId);
+            body.put("title", title != null ? title : "");
+            body.put("note", note != null ? note : "");
+            body.put("photoBase64", photoBase64 != null ? photoBase64 : "");
+            return postJson("/api/device/submit-proof", body, store.getDeviceToken());
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    public static JSONObject submitQuiz(
+            DeviceStore store,
+            String subject,
+            int grade,
+            int totalQuestions,
+            int correctCount
+    ) {
+        try {
+            if (store.getDeviceToken().isEmpty()) {
+                registerDevice(store);
+            }
+            JSONObject body = new JSONObject();
+            body.put("deviceId", store.getDeviceId());
+            body.put("deviceToken", store.getDeviceToken());
+            body.put("subject", subject != null ? subject : "math");
+            body.put("grade", grade);
+            body.put("totalQuestions", totalQuestions);
+            body.put("correctCount", correctCount);
+            body.put("dayKey", DeviceStore.todayKey());
+            return postJson("/api/device/quiz-submit", body, store.getDeviceToken());
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
     private static JSONObject postJson(String path, JSONObject body, String deviceToken) {
         HttpURLConnection conn = null;
         try {

@@ -75,11 +75,17 @@ public final class KioskAccessibilityService extends AccessibilityService {
 
         CharSequence pkgCs = event.getPackageName();
         String pkg = pkgCs != null ? pkgCs.toString().trim() : "";
-        if (pkg.isEmpty() || pkg.equals(getPackageName())) return;
+        if (pkg.isEmpty()) return;
 
         CharSequence clsCs = event.getClassName();
         String cls = clsCs != null ? clsCs.toString().trim() : "";
         String clsLow = cls.toLowerCase(Locale.US);
+
+        CallStateTracker.onForegroundWindow(pkg, cls, store);
+        if (pkg.equals(getPackageName())) {
+            nudgeGuardService(KidsGuardService.ACTION_CALL_STATE_CHANGED, null);
+            return;
+        }
         long now = System.currentTimeMillis();
 
         // Allow verified OTA PackageInstaller window during active update bypass
@@ -90,6 +96,14 @@ public final class KioskAccessibilityService extends AccessibilityService {
         // Allow PIN-verified setup inside Settings / protected system apps during temporary bypass
         if (now < store.getSettingsBypassUntilMs()
                 && (UsageTracker.isProtectedSystemOrEscapePackage(pkg) || "com.android.systemui".equals(pkg))) {
+            return;
+        }
+
+        // Allow brief system runtime permission prompt (CAMERA / CALL_PHONE) triggered inside KidGuard
+        if (now < store.getCameraPermBypassUntilMs()
+                && ("com.android.permissioncontroller".equals(pkg)
+                || "com.google.android.permissioncontroller".equals(pkg)
+                || "com.android.packageinstaller".equals(pkg))) {
             return;
         }
 
@@ -117,7 +131,20 @@ public final class KioskAccessibilityService extends AccessibilityService {
 
         // 3. Enforce hard lock (manual lock / bedtime / quota == 0) & blocked/non-whitelisted user apps immediately
         boolean tempUnlocked = now < store.getTempUnlockUntilMs();
-        if (UsageTracker.isPhoneCallPackage(pkg) || UsageTracker.isSafeUtilitySystemPackage(this, pkg)) {
+        if (CallStateTracker.isAllowedCallComponent(pkg, cls, store)) {
+            nudgeGuardService(KidsGuardService.ACTION_CALL_STATE_CHANGED, null);
+            return;
+        }
+        if (CallStateTracker.ZALO_PACKAGE.equals(pkg)
+                && store.isAllowZaloCalls()
+                && CallStateTracker.isInCallAnswerGrace(CallStateTracker.ZALO_PACKAGE)
+                && !clsLow.contains("maintab")
+                && !clsLow.contains("chat")
+                && !clsLow.contains("video")) {
+            nudgeGuardService(KidsGuardService.ACTION_CALL_STATE_CHANGED, null);
+            return;
+        }
+        if (UsageTracker.isSafeUtilitySystemPackage(this, pkg)) {
             return;
         }
 
@@ -130,7 +157,6 @@ public final class KioskAccessibilityService extends AccessibilityService {
 
         if (!tempUnlocked) {
             boolean allowedByTool = (store.isToolEnabled("calculator", true) && pkg.contains("calculator"))
-                    || (store.isToolEnabled("camera", false) && pkg.contains("camera"))
                     || (store.isToolEnabled("clock", true) && (pkg.contains("deskclock") || pkg.contains("clock")));
             if (!allowedByTool) {
                 boolean blocked = store.isStrictWhitelist()

@@ -21,7 +21,6 @@ import android.os.CountDownTimer;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.AlarmClock;
-import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -36,6 +35,9 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,10 +55,24 @@ public final class MainActivity extends Activity {
     private FrameLayout headerAvatarView;
     private TextView headerTitleView;
     private TextView headerSubView;
+    private TextView starsPillView;
     private TextView pairBannerView;
+    private TextView countdownBigView;
     private TextView timeSummaryView;
     private ProgressBar timeProgress;
     private Button askTimeBtn;
+    private LinearLayout lockHubCard;
+    private TextView lockHubTitleView;
+    private TextView lockHubSubView;
+    private LinearLayout lockHubActionsBox;
+    private LinearLayout bottomNavBar;
+    private Button navAppsBtn;
+    private Button navEarnBtn;
+    private Button navToolsBtn;
+    private LinearLayout appsTabPane;
+    private LinearLayout earnTabPane;
+    private LinearLayout toolsTabPane;
+    private TextView quizProgressSubView;
     private LinearLayout updateCard;
     private TextView updateStatusView;
     private Button btnUpdateNow;
@@ -67,13 +83,13 @@ public final class MainActivity extends Activity {
     private Button btnInstallPerm;
     private Button btnDeviceAdminPerm;
     private Button btnAccessibilityPerm;
-    private TextView shieldSummaryView;
-    private Button btnShieldManage;
+    private Button btnNotifAccessPerm;
     private LinearLayout toolsCard;
     private LinearLayout toolsContainer;
     private LinearLayout rewardsCard;
-    private TextView rewardsTextView;
+    private LinearLayout rewardsListBox;
     private LinearLayout appsContainer;
+    private String activeKidsTab = "apps";
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable secondTicker = new Runnable() {
         @Override
@@ -240,6 +256,17 @@ public final class MainActivity extends Activity {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 
+    private int getStatusBarHeightPx() {
+        try {
+            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            int h = resId > 0 ? getResources().getDimensionPixelSize(resId) : 0;
+            if (h <= 0) h = dp(24);
+            return Math.min(h, dp(48));
+        } catch (Throwable ignored) {
+            return dp(24);
+        }
+    }
+
     private void buildContentView() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#070B14"));
@@ -247,7 +274,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(22), dp(16), dp(26));
+        int topPad = Math.max(dp(24), getStatusBarHeightPx() + dp(10));
+        root.setPadding(dp(16), topPad, dp(16), dp(26));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -277,7 +305,24 @@ public final class MainActivity extends Activity {
 
         topRow.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button parentBtn = makeBtn("🔐 Màn Bố Mẹ", "#1E293B", v -> showParentPinPrompt());
+        starsPillView = new TextView(this);
+        starsPillView.setText("⭐ 0");
+        starsPillView.setTextColor(Color.parseColor("#FDE68A"));
+        starsPillView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        starsPillView.setTypeface(Typeface.DEFAULT_BOLD);
+        starsPillView.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable spBg = new GradientDrawable();
+        spBg.setColor(Color.parseColor("#2A1D06"));
+        spBg.setCornerRadius(dp(999));
+        spBg.setStroke(dp(1), Color.parseColor("#F59E0B"));
+        starsPillView.setBackground(spBg);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.rightMargin = dp(6);
+        topRow.addView(starsPillView, spLp);
+
+        Button parentBtn = makeBtn("🔐", "#1E293B", v ->
+                showParentPinPrompt("🔐 Menu Bố Mẹ", this::openParentMenuDialog));
         topRow.addView(parentBtn);
         root.addView(topRow);
 
@@ -293,10 +338,18 @@ public final class MainActivity extends Activity {
         pairBannerView.setPadding(0, 0, 0, dp(8));
         statusCard.addView(pairBannerView);
 
+        countdownBigView = new TextView(this);
+        countdownBigView.setTextColor(Color.WHITE);
+        countdownBigView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
+        countdownBigView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        countdownBigView.setText("02:00:00");
+        statusCard.addView(countdownBigView);
+
         timeSummaryView = new TextView(this);
-        timeSummaryView.setTextColor(Color.parseColor("#E0F2FE"));
-        timeSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        timeSummaryView.setTextColor(Color.parseColor("#BAE6FD"));
+        timeSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         timeSummaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        timeSummaryView.setPadding(0, dp(2), 0, 0);
         statusCard.addView(timeSummaryView);
 
         timeProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -327,24 +380,59 @@ public final class MainActivity extends Activity {
 
         statusCard.addView(quickRow, qrLp);
 
-        LinearLayout shieldRow = new LinearLayout(this);
-        shieldRow.setOrientation(LinearLayout.HORIZONTAL);
-        shieldRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        shLp.topMargin = dp(10);
-
-        shieldSummaryView = new TextView(this);
-        shieldSummaryView.setTextColor(Color.parseColor("#CBD5E1"));
-        shieldSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        shieldRow.addView(shieldSummaryView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        btnShieldManage = makeBtn("⚙️ Bảo trì", "#1E293B", v ->
-                runWithParentPinIfNeeded("🔐 Quản lý Bảo vệ & Bảo trì", this::openProtectionMaintenanceDialog));
-        shieldRow.addView(btnShieldManage);
-        statusCard.addView(shieldRow, shLp);
-
         root.addView(statusCard, scLp);
+
+        // Lock + Earn Hub Card (shown when hard-locked, bedtime, or remaining == 0)
+        lockHubCard = makeCard("#111827", "#F59E0B");
+        lockHubCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lhLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lhLp.topMargin = dp(12);
+
+        lockHubTitleView = new TextView(this);
+        lockHubTitleView.setTextColor(Color.parseColor("#FDE68A"));
+        lockHubTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        lockHubTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        lockHubCard.addView(lockHubTitleView);
+
+        lockHubSubView = new TextView(this);
+        lockHubSubView.setTextColor(Color.parseColor("#CBD5E1"));
+        lockHubSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        lockHubSubView.setPadding(0, dp(4), 0, dp(12));
+        lockHubCard.addView(lockHubSubView);
+
+        lockHubActionsBox = new LinearLayout(this);
+        lockHubActionsBox.setOrientation(LinearLayout.VERTICAL);
+        lockHubCard.addView(lockHubActionsBox);
+        root.addView(lockHubCard, lhLp);
+
+        // 3-Tab Switcher for Kids Home
+        bottomNavBar = new LinearLayout(this);
+        bottomNavBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNavBar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable navBg = new GradientDrawable();
+        navBg.setColor(Color.parseColor("#0F172A"));
+        navBg.setCornerRadius(dp(14));
+        navBg.setStroke(dp(1), Color.parseColor("#26324B"));
+        bottomNavBar.setBackground(navBg);
+        LinearLayout.LayoutParams bnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bnLp.topMargin = dp(12);
+
+        navAppsBtn = makeBtn("🏠 Ứng dụng", "#2563EB", v -> switchKidsTab("apps"));
+        LinearLayout.LayoutParams n1Lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        n1Lp.rightMargin = dp(4);
+        bottomNavBar.addView(navAppsBtn, n1Lp);
+
+        navEarnBtn = makeBtn("🎯 Kiếm giờ", "#0F172A", v -> switchKidsTab("earn"));
+        LinearLayout.LayoutParams n2Lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        n2Lp.leftMargin = dp(2);
+        n2Lp.rightMargin = dp(2);
+        bottomNavBar.addView(navEarnBtn, n2Lp);
+
+        navToolsBtn = makeBtn("🧰 Tiện ích", "#0F172A", v -> switchKidsTab("tools"));
+        LinearLayout.LayoutParams n3Lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        n3Lp.leftMargin = dp(4);
+        bottomNavBar.addView(navToolsBtn, n3Lp);
+        root.addView(bottomNavBar, bnLp);
 
         // In-App OTA Update Card (shown whenever server advertises newer versionCode)
         updateCard = makeCard("#0C243D", "#38BDF8");
@@ -408,14 +496,104 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         acLp.topMargin = dp(8);
         permsCard.addView(btnAccessibilityPerm, acLp);
+
+        btnNotifAccessPerm = makeBtn("7. Bật Nhận cuộc gọi Zalo (Thông báo)", "#B91C1C", v ->
+                runWithParentPinIfNeeded("🔐 Nhập PIN để bật Nhận cuộc gọi Zalo", this::openNotificationListenerSetup));
+        LinearLayout.LayoutParams naLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        naLp.topMargin = dp(8);
+        permsCard.addView(btnNotifAccessPerm, naLp);
         root.addView(permsCard, pcLp);
 
-        // Configurable Kids Tools Card
+        // Tab Panes
+        appsTabPane = new LinearLayout(this);
+        appsTabPane.setOrientation(LinearLayout.VERTICAL);
+        root.addView(appsTabPane, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        earnTabPane = new LinearLayout(this);
+        earnTabPane.setOrientation(LinearLayout.VERTICAL);
+        earnTabPane.setVisibility(View.GONE);
+        root.addView(earnTabPane, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        toolsTabPane = new LinearLayout(this);
+        toolsTabPane.setOrientation(LinearLayout.VERTICAL);
+        toolsTabPane.setVisibility(View.GONE);
+        root.addView(toolsTabPane, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // EARN TAB: Quiz Card + Homework Camera Card + Clickable Rewards Card
+        LinearLayout quizCard = makeCard("#10213A", "#38BDF8");
+        LinearLayout.LayoutParams qzLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qzLp.topMargin = dp(12);
+        TextView qzTitle = new TextView(this);
+        qzTitle.setText("🧠 Thử thách Lớp " + store.getChildGrade() + " — Kiếm +5 phút");
+        qzTitle.setTextColor(Color.WHITE);
+        qzTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        qzTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        quizCard.addView(qzTitle);
+
+        quizProgressSubView = new TextView(this);
+        quizProgressSubView.setTextColor(Color.parseColor("#93C5FD"));
+        quizProgressSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        quizProgressSubView.setPadding(0, dp(4), 0, dp(10));
+        quizCard.addView(quizProgressSubView);
+
+        LinearLayout qzRow = new LinearLayout(this);
+        qzRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnMath = makeBtn("🔢 Giải Toán", "#2563EB", v -> openQuizActivity("math"));
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        mLp.rightMargin = dp(4);
+        qzRow.addView(btnMath, mLp);
+        Button btnOther = makeBtn("🇬🇧 Anh / 📖 Việt", "#0284C7", v -> openQuizActivity("english"));
+        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        oLp.leftMargin = dp(4);
+        qzRow.addView(btnOther, oLp);
+        quizCard.addView(qzRow);
+        earnTabPane.addView(quizCard, qzLp);
+
+        LinearLayout camCard = makeCard("#1E1B38", "#8B5CF6");
+        LinearLayout.LayoutParams cmLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cmLp.topMargin = dp(12);
+        TextView cmTitle = new TextView(this);
+        cmTitle.setText("📷 Chụp bài tập / việc đã làm gửi Bố Mẹ");
+        cmTitle.setTextColor(Color.WHITE);
+        cmTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        cmTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        camCard.addView(cmTitle);
+        TextView cmSub = new TextView(this);
+        cmSub.setText("Chụp trang vở đã làm hoặc góc học tập gọn gàng để bố mẹ duyệt thưởng thêm giờ.");
+        cmSub.setTextColor(Color.parseColor("#C4B5FD"));
+        cmSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        cmSub.setPadding(0, dp(4), 0, dp(10));
+        camCard.addView(cmSub);
+        Button btnCam = makeBtn("📸 Mở máy ảnh gửi bài", "#7C3AED", v -> openHomeworkCamera(0L, "Bài tập Toán / Vở"));
+        camCard.addView(btnCam, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        earnTabPane.addView(camCard, cmLp);
+
+        // Open Interactive Rewards Card (inside Earn Tab)
+        rewardsCard = makeCard("#102A1C", "#22C55E");
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcLp.topMargin = dp(12);
+        TextView rwHead = new TextView(this);
+        rwHead.setText("🏆 Nhiệm vụ bố mẹ giao (chạm để chụp nộp):");
+        rwHead.setTextColor(Color.parseColor("#86EFAC"));
+        rwHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        rwHead.setTypeface(Typeface.DEFAULT_BOLD);
+        rwHead.setPadding(0, 0, 0, dp(6));
+        rewardsCard.addView(rwHead);
+
+        rewardsListBox = new LinearLayout(this);
+        rewardsListBox.setOrientation(LinearLayout.VERTICAL);
+        rewardsCard.addView(rewardsListBox);
+        earnTabPane.addView(rewardsCard, rcLp);
+
+        // TOOLS TAB: Configurable Kids Tools Card
         toolsCard = makeCard("#0F172A", "#06B6D4");
         LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tcLp.topMargin = dp(12);
         TextView toolsHead = new TextView(this);
-        toolsHead.setText("🧰 Công cụ học tập & tiện ích của con");
+        toolsHead.setText("🧰 Công cụ học tập & liên lạc Bố Mẹ");
         toolsHead.setTextColor(Color.parseColor("#7DD3FC"));
         toolsHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         toolsHead.setTypeface(Typeface.DEFAULT_BOLD);
@@ -425,41 +603,61 @@ public final class MainActivity extends Activity {
         toolsContainer = new LinearLayout(this);
         toolsContainer.setOrientation(LinearLayout.VERTICAL);
         toolsCard.addView(toolsContainer);
-        root.addView(toolsCard, tcLp);
+        toolsTabPane.addView(toolsCard, tcLp);
 
-        // Open Rewards Card
-        rewardsCard = makeCard("#102A1C", "#22C55E");
-        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rcLp.topMargin = dp(12);
-        TextView rwHead = new TextView(this);
-        rwHead.setText("🏆 Nhiệm vụ bố mẹ giao để nhận thêm giờ:");
-        rwHead.setTextColor(Color.parseColor("#86EFAC"));
-        rwHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        rwHead.setTypeface(Typeface.DEFAULT_BOLD);
-        rewardsCard.addView(rwHead);
-
-        rewardsTextView = new TextView(this);
-        rewardsTextView.setTextColor(Color.parseColor("#E2E8F0"));
-        rewardsTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        rewardsTextView.setPadding(0, dp(4), 0, 0);
-        rewardsCard.addView(rewardsTextView);
-        root.addView(rewardsCard, rcLp);
-
-        // Whitelisted Apps Header
+        // APPS TAB: Whitelisted Apps Header & Grid
         TextView appsTitle = new TextView(this);
         appsTitle.setText("📱 Ứng dụng của con");
         appsTitle.setTextColor(Color.WHITE);
         appsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         appsTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appsTitle.setPadding(0, dp(16), 0, dp(8));
-        root.addView(appsTitle);
+        appsTitle.setPadding(0, dp(14), 0, dp(8));
+        appsTabPane.addView(appsTitle);
 
         appsContainer = new LinearLayout(this);
         appsContainer.setOrientation(LinearLayout.VERTICAL);
-        root.addView(appsContainer, new LinearLayout.LayoutParams(
+        appsTabPane.addView(appsContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(scroll);
+    }
+
+    private void switchKidsTab(String tab) {
+        activeKidsTab = tab;
+        appsTabPane.setVisibility("apps".equals(tab) ? View.VISIBLE : View.GONE);
+        earnTabPane.setVisibility("earn".equals(tab) ? View.VISIBLE : View.GONE);
+        toolsTabPane.setVisibility("tools".equals(tab) ? View.VISIBLE : View.GONE);
+        setButtonBgColor(navAppsBtn, "apps".equals(tab) ? "#2563EB" : "#0F172A");
+        setButtonBgColor(navEarnBtn, "earn".equals(tab) ? "#2563EB" : "#0F172A");
+        setButtonBgColor(navToolsBtn, "tools".equals(tab) ? "#2563EB" : "#0F172A");
+    }
+
+    private void openQuizActivity(String subject) {
+        if (!store.isPaired()) {
+            Toast.makeText(this, "Máy chưa ghép nối trên tv.tqd.me!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent i = new Intent(this, QuizActivity.class);
+        i.putExtra(QuizActivity.EXTRA_SUBJECT, subject);
+        startActivity(i);
+    }
+
+    private void openHomeworkCamera(long rewardId, String title) {
+        if (!store.isPaired()) {
+            Toast.makeText(this, "Máy chưa ghép nối trên tv.tqd.me!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent i = new Intent(this, HomeworkCameraActivity.class);
+        i.putExtra(HomeworkCameraActivity.EXTRA_REWARD_ID, rewardId);
+        i.putExtra(HomeworkCameraActivity.EXTRA_REWARD_TITLE, title);
+        startActivity(i);
+    }
+
+    private boolean isHardDeviceLockedNow() {
+        if (!store.isPaired() || !store.isSubscriptionActive() || store.isParentMode()) return false;
+        if (store.isManualLocked()) return true;
+        if (System.currentTimeMillis() < store.getTempUnlockUntilMs()) return false;
+        return store.isCurrentlyBedtime() || store.getRemainingSec() <= 0;
     }
 
     private void refreshUi() {
@@ -476,8 +674,11 @@ public final class MainActivity extends Activity {
                 44
         );
         headerSubView.setText(paired
-                ? ("Bố/Mẹ: " + store.getOwnerName() + " • Mã " + store.getPairingCode())
+                ? "Chúc con học tốt & vui khỏe 🌟"
                 : ("Chưa ghép nối • Mã ghép: " + store.getPairingCode()));
+        starsPillView.setText("⭐ " + store.getQuizStarsTotal());
+        quizProgressSubView.setText("Hôm nay: +" + store.getQuizEarnedTodayMin() + "/"
+                + store.getQuizDailyCapMin() + " phút • ⭐ " + store.getQuizStarsTotal() + " Sao");
 
         if (!paired) {
             pairBannerView.setVisibility(View.VISIBLE);
@@ -500,28 +701,9 @@ public final class MainActivity extends Activity {
         boolean isOwner = KidDeviceAdminReceiver.isDeviceOwnerActive(this);
         boolean isAdmin = isOwner || KidDeviceAdminReceiver.isDeviceAdminActive(this);
         boolean hasAccessibility = KioskAccessibilityService.isServiceEnabled(this);
+        boolean hasNotifAccess = !store.isAllowZaloCalls() || CallNotificationListenerService.isServiceEnabled(this);
 
-        int shieldScore = (isDefaultHome ? 1 : 0)
-                + (hasAccessibility ? 1 : 0)
-                + (isAdmin ? 1 : 0)
-                + (isOwner ? 1 : 0)
-                + (hasUsage ? 1 : 0)
-                + (hasOverlay ? 1 : 0);
-        int tier = isOwner ? 3 : ((hasAccessibility && isAdmin) ? 2 : 1);
-        int escapes = store.getEscapeAttemptsToday();
-        String tierLabel = tier == 3
-                ? ("🔒 Cấp 3 — Device Owner (" + shieldScore + "/6 lớp)")
-                : (tier == 2
-                        ? ("🛡️ Cấp 2 — Nâng cao (" + shieldScore + "/6 lớp)")
-                        : ("⚠️ Cấp 1 — Cơ bản (" + shieldScore + "/6 lớp)"));
-        if (escapes > 0) {
-            tierLabel += " • " + escapes + " lần thử thoát";
-        }
-        shieldSummaryView.setText(tierLabel);
-        shieldSummaryView.setTextColor(Color.parseColor(
-                tier == 3 ? "#86EFAC" : (tier == 2 ? "#7DD3FC" : "#FDE68A")));
-
-        boolean allCoreSetup = hasUsage && hasOverlay && isDefaultHome && hasInstallPerm && isAdmin && hasAccessibility;
+        boolean allCoreSetup = hasUsage && hasOverlay && isDefaultHome && hasInstallPerm && isAdmin && hasAccessibility && hasNotifAccess;
         permsCard.setVisibility(allCoreSetup ? View.GONE : View.VISIBLE);
         btnUsagePerm.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
         btnOverlayPerm.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
@@ -529,6 +711,7 @@ public final class MainActivity extends Activity {
         btnInstallPerm.setVisibility(hasInstallPerm ? View.GONE : View.VISIBLE);
         btnDeviceAdminPerm.setVisibility(isAdmin ? View.GONE : View.VISIBLE);
         btnAccessibilityPerm.setVisibility(hasAccessibility ? View.GONE : View.VISIBLE);
+        btnNotifAccessPerm.setVisibility(hasNotifAccess ? View.GONE : View.VISIBLE);
 
         int latestCode = store.getLatestVersionCode();
         int installedCode = AppUpdater.getInstalledVersionCode(this);
@@ -569,21 +752,153 @@ public final class MainActivity extends Activity {
         }
 
         populateToolsSection();
+        populateRewardsSection();
+        populateAppsGrid();
 
-        List<String> rewards = store.getOpenRewardTitles();
-        if (rewards.isEmpty() || !store.isToolEnabled("rewards", true)) {
-            rewardsCard.setVisibility(View.GONE);
+        boolean hardLocked = isHardDeviceLockedNow();
+        if (hardLocked) {
+            lockHubCard.setVisibility(View.VISIBLE);
+            bottomNavBar.setVisibility(View.GONE);
+            appsTabPane.setVisibility(View.GONE);
+            earnTabPane.setVisibility(View.GONE);
+            toolsTabPane.setVisibility(View.GONE);
+            populateLockEarnHub();
         } else {
-            rewardsCard.setVisibility(View.VISIBLE);
-            StringBuilder sb = new StringBuilder();
-            for (String r : rewards) {
-                if (sb.length() > 0) sb.append("\n");
-                sb.append("• ").append(r);
-            }
-            rewardsTextView.setText(sb.toString());
+            lockHubCard.setVisibility(View.GONE);
+            bottomNavBar.setVisibility(View.VISIBLE);
+            switchKidsTab(activeKidsTab);
+        }
+    }
+
+    private void populateLockEarnHub() {
+        lockHubActionsBox.removeAllViews();
+        boolean bedtime = store.isCurrentlyBedtime();
+        boolean manual = store.isManualLocked();
+        if (bedtime) {
+            lockHubTitleView.setText("🌙 Đã đến giờ đi ngủ rồi");
+            lockHubSubView.setText("Nghỉ ngơi giữ sức khỏe nhé con! Con vẫn có thể gọi cho Bố/Mẹ nếu cần.");
+        } else if (manual) {
+            lockHubTitleView.setText("🔒 Bố mẹ đang tạm khóa máy");
+            lockHubSubView.setText(store.getLockReason().isEmpty()
+                    ? "Con có thể làm bài tập chụp ảnh hoặc xin bố mẹ mở lại."
+                    : store.getLockReason());
+        } else {
+            lockHubTitleView.setText("⏳ Hết giờ dùng máy rồi!");
+            lockHubSubView.setText("Con có thể giải 5 câu Lớp " + store.getChildGrade()
+                    + " hoặc chụp ảnh bài tập đã làm gửi Bố Mẹ để kiếm thêm giờ ngay:");
         }
 
-        populateAppsGrid();
+        if (!bedtime && !manual && store.isQuizEnabled()) {
+            Button qBtn = makeBtn("🧠 Giải 5 câu Lớp " + store.getChildGrade() + " (+" + store.getQuizBonusMin() + " phút)", "#2563EB",
+                    v -> openQuizActivity("math"));
+            lockHubActionsBox.addView(qBtn, makeLockActionLp(0));
+        }
+        if (!bedtime && store.isProofCameraEnabled()) {
+            Button cBtn = makeBtn("📷 Chụp bài tập / việc đã làm gửi Bố Mẹ", "#7C3AED",
+                    v -> openHomeworkCamera(0L, "Bài tập Toán / Vở"));
+            lockHubActionsBox.addView(cBtn, makeLockActionLp(8));
+        }
+        if (store.isToolEnabled("askTime", true)) {
+            Button aBtn = makeBtn("🙋 Xin Bố Mẹ thêm giờ", "#0284C7", v -> openQuickRequestDialog());
+            lockHubActionsBox.addView(aBtn, makeLockActionLp(8));
+        }
+        if (store.isToolEnabled("callParent", true)) {
+            LinearLayout callRow = new LinearLayout(this);
+            callRow.setOrientation(LinearLayout.HORIZONTAL);
+            String p1 = store.getParentPhone();
+            String p2 = store.getParentPhone2();
+            if (!p1.isEmpty()) {
+                Button cb1 = makeBtn("📞 Gọi " + store.getParentLabel1(), "#15803D", v -> launchCallParent(p1));
+                LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(48), 1f);
+                if (!p2.isEmpty()) lp1.rightMargin = dp(4);
+                callRow.addView(cb1, lp1);
+            }
+            if (!p2.isEmpty()) {
+                Button cb2 = makeBtn("📞 Gọi " + store.getParentLabel2(), "#0E7490", v -> launchCallParent(p2));
+                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(48), 1f);
+                if (!p1.isEmpty()) lp2.leftMargin = dp(4);
+                callRow.addView(cb2, lp2);
+            }
+            if (callRow.getChildCount() > 0) {
+                lockHubActionsBox.addView(callRow, makeLockActionLp(8));
+            }
+        }
+        Button pinBtn = makeBtn("🔑 Bố Mẹ nhập PIN mở khóa", "#1E293B",
+                v -> showParentPinPrompt("🔑 Mở khóa máy", () -> {
+                    store.setManualLocked(false, "");
+                    store.setTempUnlockUntilMs(System.currentTimeMillis() + 30 * 60000L);
+                    refreshUi();
+                    Toast.makeText(this, "🔓 Đã mở khóa 30 phút!", Toast.LENGTH_SHORT).show();
+                }));
+        lockHubActionsBox.addView(pinBtn, makeLockActionLp(8));
+    }
+
+    private LinearLayout.LayoutParams makeLockActionLp(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        lp.topMargin = dp(topDp);
+        return lp;
+    }
+
+    private void populateRewardsSection() {
+        rewardsListBox.removeAllViews();
+        JSONArray open = store.getOpenRewardsJson();
+        if (open.length() == 0 || !store.isToolEnabled("rewards", true)) {
+            rewardsCard.setVisibility(View.GONE);
+            return;
+        }
+        rewardsCard.setVisibility(View.VISIBLE);
+        for (int i = 0; i < open.length(); i++) {
+            JSONObject rw = open.optJSONObject(i);
+            if (rw == null) continue;
+            final long rwId = rw.optLong("id", 0L);
+            final String title = rw.optString("title", "");
+            int mins = rw.optInt("bonusMinutes", 15);
+            boolean hasPending = rw.optBoolean("hasPendingProof", false);
+            if (title.isEmpty()) continue;
+
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(10), dp(10), dp(10), dp(10));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#0B1F16"));
+            bg.setCornerRadius(dp(12));
+            bg.setStroke(dp(1), Color.parseColor(hasPending ? "#F59E0B" : "#22C55E"));
+            item.setBackground(bg);
+
+            LinearLayout txtCol = new LinearLayout(this);
+            txtCol.setOrientation(LinearLayout.VERTICAL);
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(title);
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            txtCol.addView(tvTitle);
+
+            TextView tvSub = new TextView(this);
+            tvSub.setText(hasPending ? "⏳ Đang chờ bố mẹ xem ảnh duyệt..." : ("🎁 Thưởng +" + mins + " phút khi hoàn thành"));
+            tvSub.setTextColor(Color.parseColor(hasPending ? "#FDE68A" : "#86EFAC"));
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            txtCol.addView(tvSub);
+            item.addView(txtCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button snapBtn = makeBtn(hasPending ? "📷 Gửi lại" : "📷 Nộp", hasPending ? "#B45309" : "#16A34A",
+                    v -> openHomeworkCamera(rwId, title));
+            item.addView(snapBtn);
+
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) ilp.topMargin = dp(8);
+            rewardsListBox.addView(item, ilp);
+        }
+    }
+
+    private void setButtonBgColor(Button b, String colorHex) {
+        if (b == null) return;
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(colorHex));
+        gd.setCornerRadius(dp(11));
+        b.setBackground(gd);
     }
 
     private void populateToolsSection() {
@@ -591,7 +906,18 @@ public final class MainActivity extends Activity {
         List<Button> buttons = new ArrayList<>();
 
         if (store.isToolEnabled("callParent", true)) {
-            buttons.add(makeBtn("📞 Gọi Bố / Mẹ", "#15803D", v -> launchCallParent()));
+            String p1 = store.getParentPhone();
+            String p2 = store.getParentPhone2();
+            if (!p1.isEmpty()) {
+                buttons.add(makeBtn("📞 Gọi " + store.getParentLabel1(), "#15803D", v -> launchCallParent(p1)));
+            }
+            if (!p2.isEmpty()) {
+                buttons.add(makeBtn("📞 Gọi " + store.getParentLabel2(), "#0E7490", v -> launchCallParent(p2)));
+            }
+            if (p1.isEmpty() && p2.isEmpty()) {
+                buttons.add(makeBtn("📞 Gọi Bố / Mẹ", "#15803D", v ->
+                        Toast.makeText(this, "Bố mẹ hãy nhập SĐT trên tv.tqd.me nhé!", Toast.LENGTH_LONG).show()));
+            }
         }
         if (store.isToolEnabled("pomodoro", true)) {
             buttons.add(makeBtn("🍅 Tập trung 25p", "#1D4ED8", v -> openPomodoroDialog()));
@@ -601,9 +927,6 @@ public final class MainActivity extends Activity {
         }
         if (store.isToolEnabled("clock", true)) {
             buttons.add(makeBtn("⏰ Đồng hồ", "#334155", v -> launchClockApp()));
-        }
-        if (store.isToolEnabled("camera", false)) {
-            buttons.add(makeBtn("📷 Máy ảnh", "#0284C7", v -> launchCameraApp()));
         }
 
         if (buttons.isEmpty()) {
@@ -634,16 +957,24 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void launchCallParent() {
-        String phone = store.getParentPhone();
-        if (phone.isEmpty()) {
-            Toast.makeText(this, "Bố mẹ hãy nhập SĐT trong tab Thống kê trên tv.tqd.me nhé!", Toast.LENGTH_LONG).show();
+    private void launchCallParent(String phone) {
+        if (phone == null || phone.trim().isEmpty()) {
+            Toast.makeText(this, "Bố mẹ hãy nhập SĐT trên tv.tqd.me nhé!", Toast.LENGTH_LONG).show();
             return;
         }
+        String clean = phone.trim();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission("android.permission.CALL_PHONE") != PackageManager.PERMISSION_GRANTED) {
+            store.setCameraPermBypassUntilMs(System.currentTimeMillis() + 15000L);
+            requestPermissions(new String[]{"android.permission.CALL_PHONE"}, 102);
+        }
+        boolean canDirectCall = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || checkSelfPermission("android.permission.CALL_PHONE") == PackageManager.PERMISSION_GRANTED;
+        CallStateTracker.markCallAnswerGrace("com.android.incallui", 6000L);
         try {
-            Intent dial = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone));
-            dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(dial);
+            Intent callIntent = new Intent(canDirectCall ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.parse("tel:" + clean));
+            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(callIntent);
         } catch (Throwable e) {
             Toast.makeText(this, "Không mở được trình gọi điện", Toast.LENGTH_SHORT).show();
         }
@@ -710,16 +1041,6 @@ public final class MainActivity extends Activity {
             return;
         } catch (Throwable ignored) {}
         launchUtilityApp("clock", Intent.CATEGORY_LAUNCHER);
-    }
-
-    private void launchCameraApp() {
-        try {
-            Intent i = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Throwable e) {
-            launchUtilityApp("camera", Intent.CATEGORY_LAUNCHER);
-        }
     }
 
     private void populateAppsGrid() {
@@ -819,12 +1140,21 @@ public final class MainActivity extends Activity {
     private void updateTimeSummaryView() {
         if (store == null || timeSummaryView == null || timeProgress == null) return;
         int remSec = store.getRemainingSec();
+        int h = remSec / 3600;
+        int m = (remSec % 3600) / 60;
+        int s = remSec % 60;
+        if (countdownBigView != null) {
+            countdownBigView.setText(String.format(Locale.US, "%02d:%02d:%02d", h, m, s));
+            countdownBigView.setTextColor(Color.parseColor(
+                    remSec <= 60 ? "#FCA5A5" : (remSec <= 600 ? "#FDE68A" : "#FFFFFF")));
+        }
         int remMin = remSec / 60;
         int remS = remSec % 60;
         int usedMin = store.getUsedActiveMin();
         int denomMin = Math.max(1, Math.max(store.getDailyLimitMin(), usedMin + remMin));
-        timeSummaryView.setText(String.format(java.util.Locale.US,
-                "⏱️ Còn lại: %dp %02ds  •  Đã dùng: %d phút", remMin, remS, usedMin));
+        timeSummaryView.setText(String.format(Locale.US,
+                "⏱️ Còn lại: %dp %02ds  •  Đã dùng: %d / %d phút",
+                remMin, remS, usedMin, store.getDailyLimitMin()));
         timeProgress.setProgress(Math.min(100, (remSec * 100) / (denomMin * 60)));
     }
 
@@ -940,22 +1270,60 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void openNotificationListenerSetup() {
+        prepareSettingsBypass();
+        new AlertDialog.Builder(this)
+                .setTitle("🔔 Bật nhận cuộc gọi Zalo khi khóa")
+                .setMessage("TQD KidGuard chỉ lắng nghe thông báo cuộc gọi đến của Zalo/Điện thoại để hiện nút Trả lời/Từ chối an toàn — không đọc tin nhắn.\n\nTrong màn hình tiếp theo, hãy bật 'TQD KidGuard — Nhận cuộc gọi Bố/Mẹ & Zalo'.")
+                .setPositiveButton("Mở Cài đặt Thông báo", (d, w) -> {
+                    prepareSettingsBypass();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                    } catch (Throwable e) {
+                        Toast.makeText(this, "Không mở được Cài đặt Thông báo", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void openParentMenuDialog() {
+        String[] opts = {
+                "👨‍👩‍👧 Về Màn hình Bố Mẹ",
+                "🛡️ Bảo vệ Kiosk & Bảo trì",
+                "🔔 Bật nhận cuộc gọi Zalo (Thông báo)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("🔐 Menu Bố Mẹ")
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) switchToParentHome();
+                    else if (which == 1) openProtectionMaintenanceDialog();
+                    else if (which == 2) openNotificationListenerSetup();
+                })
+                .setNegativeButton("Đóng", null)
+                .show();
+    }
+
     private void openProtectionMaintenanceDialog() {
         boolean isOwner = KidDeviceAdminReceiver.isDeviceOwnerActive(this);
         boolean isAdmin = isOwner || KidDeviceAdminReceiver.isDeviceAdminActive(this);
         boolean hasAcc = KioskAccessibilityService.isServiceEnabled(this);
+        boolean hasNotif = CallNotificationListenerService.isServiceEnabled(this);
         boolean isHome = UsageTracker.isDefaultHomeLauncher(this);
         boolean hasUsage = UsageTracker.hasUsageAccess(this);
         boolean hasOverlay = UsageTracker.canDrawOverlays(this);
         boolean canInstall = AppUpdater.canRequestPackageInstalls(this);
 
         StringBuilder msg = new StringBuilder();
+        msg.append("🔗 Mã ghép nối: ").append(store.getPairingCode()).append("\n");
+        msg.append("👨‍👩‍👧 Bố/Mẹ: ").append(store.getOwnerName()).append("\n\n");
         msg.append(isHome ? "✅" : "❌").append(" Màn hình chính mặc định (Home)\n");
         msg.append(hasAcc ? "✅" : "❌").append(" Chặn thoát tức thì (Accessibility)\n");
         msg.append(isAdmin ? "✅" : "❌").append(" Chống gỡ ứng dụng (Device Admin)\n");
         msg.append(isOwner ? "✅" : "⚪").append(" Device Owner (Khóa cứng tuyệt đối)\n");
         msg.append(hasUsage ? "✅" : "❌").append(" Thống kê sử dụng (Usage Access)\n");
         msg.append(hasOverlay ? "✅" : "❌").append(" Hiển thị nổi (Overlay)\n");
+        msg.append(hasNotif ? "✅" : "❌").append(" Nhận cuộc gọi Zalo (Thông báo)\n");
         msg.append(canInstall ? "✅" : "❌").append(" Tự động cập nhật OTA\n");
         msg.append("\n📊 Số lần cố thoát hôm nay: ").append(store.getEscapeAttemptsToday());
         if (!store.getLastEscapeAttempt().isEmpty()) {

@@ -2,6 +2,7 @@ package com.tqd.kidsphone;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -48,7 +49,8 @@ public final class LockOverlayManager {
     private LinearLayout pinSectionView;
     private Button tabAskBtn;
     private Button tabPinBtn;
-    private Button callParentBtn;
+    private Button callParentBtn1;
+    private Button callParentBtn2;
     private TextView pinDotsView;
     private TextView pinErrorView;
     private final StringBuilder enteredPin = new StringBuilder();
@@ -60,6 +62,9 @@ public final class LockOverlayManager {
     private TextView bannerMsgView;
     private GradientDrawable bannerBg;
     private final Runnable hideBannerTask = this::hideBanner;
+
+    private View incomingCallView;
+    private final Runnable hideIncomingCallTask = this::hideIncomingCallBanner;
 
     private View statusShieldView;
 
@@ -263,7 +268,7 @@ public final class LockOverlayManager {
             }
             root.addView(pinSectionView, psLp);
 
-            // Bottom utility row: Back to Kids Home + Emergency Call Parent
+            // Bottom utility row: Back to Kids Home + Direct Call Parent (1 or 2 numbers)
             LinearLayout utilRow = new LinearLayout(ctx);
             utilRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams urLp = new LinearLayout.LayoutParams(
@@ -279,22 +284,21 @@ public final class LockOverlayManager {
                 }
             });
             LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            b1Lp.rightMargin = dp(5);
+            b1Lp.rightMargin = dp(4);
             utilRow.addView(homeBtn, b1Lp);
 
-            callParentBtn = makeActionButton("📞 Gọi Bố / Mẹ", "#15803D", v -> {
-                String phone = store.getParentPhone();
-                if (!phone.isEmpty()) {
-                    store.setTempUnlockUntilMs(System.currentTimeMillis() + 2 * 60000L);
-                    Intent dial = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone));
-                    dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(dial);
-                    hideLock();
-                }
-            });
+            callParentBtn1 = makeActionButton("📞 Gọi " + store.getParentLabel1(), "#15803D", v ->
+                    dialParentDirect(store.getParentPhone()));
             LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            b2Lp.leftMargin = dp(5);
-            utilRow.addView(callParentBtn, b2Lp);
+            b2Lp.leftMargin = dp(4);
+            b2Lp.rightMargin = dp(4);
+            utilRow.addView(callParentBtn1, b2Lp);
+
+            callParentBtn2 = makeActionButton("📞 Gọi " + store.getParentLabel2(), "#0E7490", v ->
+                    dialParentDirect(store.getParentPhone2()));
+            LinearLayout.LayoutParams b3Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            b3Lp.leftMargin = dp(4);
+            utilRow.addView(callParentBtn2, b3Lp);
             root.addView(utilRow, urLp);
 
             refreshCallButtonVisibility();
@@ -334,10 +338,134 @@ public final class LockOverlayManager {
         }
     }
 
+    private void dialParentDirect(String phone) {
+        if (phone == null || phone.trim().isEmpty()) return;
+        String clean = phone.trim();
+        boolean canDirectCall = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || ctx.checkSelfPermission("android.permission.CALL_PHONE") == PackageManager.PERMISSION_GRANTED;
+        CallStateTracker.markCallAnswerGrace("com.android.incallui", 6000L);
+        hideLock();
+        try {
+            Intent callIntent = new Intent(canDirectCall ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.parse("tel:" + clean));
+            callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(callIntent);
+        } catch (Throwable ignored) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + clean));
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(fallback);
+            } catch (Throwable ignored2) {}
+        }
+    }
+
     private void refreshCallButtonVisibility() {
-        if (callParentBtn == null) return;
-        boolean show = store.isToolEnabled("callParent", true) && !store.getParentPhone().isEmpty();
-        callParentBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        boolean toolOn = store.isToolEnabled("callParent", true);
+        if (callParentBtn1 != null) {
+            boolean show1 = toolOn && !store.getParentPhone().isEmpty();
+            callParentBtn1.setText("📞 Gọi " + store.getParentLabel1());
+            callParentBtn1.setVisibility(show1 ? View.VISIBLE : View.GONE);
+        }
+        if (callParentBtn2 != null) {
+            boolean show2 = toolOn && !store.getParentPhone2().isEmpty();
+            callParentBtn2.setText("📞 Gọi " + store.getParentLabel2());
+            callParentBtn2.setVisibility(show2 ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    public void showIncomingCallBanner(CallStateTracker.PendingIncomingCall call) {
+        mainHandler.post(() -> {
+            if (call == null || !UsageTracker.canDrawOverlays(ctx) || wm == null) return;
+            mainHandler.removeCallbacks(hideIncomingCallTask);
+            if (incomingCallView != null) {
+                try { wm.removeView(incomingCallView); } catch (Throwable ignored) {}
+                incomingCallView = null;
+            }
+
+            LinearLayout card = makeCard("#0F2942", "#22C55E");
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            TextView head = new TextView(ctx);
+            head.setText((call.isZalo ? "📞 Cuộc gọi Zalo đến: " : "📞 Cuộc gọi đến: ") + call.callerTitle);
+            head.setTextColor(Color.WHITE);
+            head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            head.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(head);
+
+            if (!call.callerSub.isEmpty() && !call.callerSub.equals(call.callerTitle)) {
+                TextView sub = new TextView(ctx);
+                sub.setText(call.callerSub);
+                sub.setTextColor(Color.parseColor("#CBD5E1"));
+                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                sub.setPadding(0, dp(2), 0, 0);
+                card.addView(sub);
+            }
+
+            LinearLayout btnRow = new LinearLayout(ctx);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            brLp.topMargin = dp(10);
+
+            Button ansBtn = makeActionButton("✅ Trả lời", "#16A34A", v -> {
+                CallStateTracker.markCallAnswerGrace(call.pkg, 6000L);
+                CallStateTracker.clearPendingIncomingCall();
+                hideLock();
+                hideIncomingCallBanner();
+                try {
+                    if (call.answerIntent != null) call.answerIntent.send();
+                    else if (call.contentIntent != null) call.contentIntent.send();
+                } catch (Throwable ignored) {
+                    try {
+                        if (call.contentIntent != null) call.contentIntent.send();
+                    } catch (Throwable ignored2) {}
+                }
+            });
+            ansBtn.setMinimumHeight(dp(48));
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            aLp.rightMargin = dp(5);
+            btnRow.addView(ansBtn, aLp);
+
+            Button decBtn = makeActionButton("❌ Từ chối", "#DC2626", v -> {
+                CallStateTracker.clearPendingIncomingCall();
+                hideIncomingCallBanner();
+                try {
+                    if (call.declineIntent != null) call.declineIntent.send();
+                } catch (Throwable ignored) {}
+            });
+            decBtn.setMinimumHeight(dp(48));
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            dLp.leftMargin = dp(5);
+            btnRow.addView(decBtn, dLp);
+
+            card.addView(btnRow, brLp);
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.y = getStatusBarHeightPx() + dp(8);
+            try {
+                wm.addView(card, lp);
+                incomingCallView = card;
+                mainHandler.postDelayed(hideIncomingCallTask, 45000L);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void hideIncomingCallBanner() {
+        mainHandler.post(() -> {
+            mainHandler.removeCallbacks(hideIncomingCallTask);
+            if (incomingCallView != null && wm != null) {
+                try { wm.removeView(incomingCallView); } catch (Throwable ignored) {}
+                incomingCallView = null;
+            }
+        });
     }
 
     private void refreshHeaderProfile() {

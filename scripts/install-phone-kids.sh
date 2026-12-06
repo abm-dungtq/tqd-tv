@@ -28,10 +28,13 @@ echo "✅ Thiết bị ADB: $SERIAL"
 echo "📦 Đang cài đặt TQD KidGuard Phone..."
 adb -s "$SERIAL" install -r "$APK_PATH"
 
-echo "🔐 Đang cấp quyền Thống kê sử dụng (GET_USAGE_STATS), Hiển thị nổi & Tự động cập nhật..."
+echo "🔐 Đang cấp quyền Thống kê sử dụng (GET_USAGE_STATS), Hiển thị nổi, Cuộc gọi, Camera & Tự động cập nhật..."
 adb -s "$SERIAL" shell appops set "$PKG" GET_USAGE_STATS allow || true
 adb -s "$SERIAL" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow || true
 adb -s "$SERIAL" shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow || true
+adb -s "$SERIAL" shell pm grant "$PKG" android.permission.CALL_PHONE || true
+adb -s "$SERIAL" shell pm grant "$PKG" android.permission.CAMERA || true
+adb -s "$SERIAL" shell cmd notification allow_listener "${PKG}/${PKG}.CallNotificationListenerService" || true
 
 echo "🏠 Đặt TQD KidGuard làm Màn hình chính mặc định..."
 adb -s "$SERIAL" shell cmd package set-home-activity "${PKG}/.MainActivity" || true
@@ -61,6 +64,7 @@ echo "  • UsageStats : $(adb -s "$SERIAL" shell appops get "$PKG" GET_USAGE_ST
 echo "  • Overlay    : $(adb -s "$SERIAL" shell appops get "$PKG" SYSTEM_ALERT_WINDOW 2>/dev/null | tr '\n' ' ' || echo unknown)"
 echo "  • InstallPkg : $(adb -s "$SERIAL" shell appops get "$PKG" REQUEST_INSTALL_PACKAGES 2>/dev/null | tr '\n' ' ' || echo unknown)"
 echo "  • Accessibility : $(adb -s "$SERIAL" shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' || echo unknown)"
+echo "  • NotifListener : $(adb -s "$SERIAL" shell settings get secure enabled_notification_listeners 2>/dev/null | tr -d '\r' || echo unknown)"
 if adb -s "$SERIAL" shell dumpsys device_policy 2>/dev/null | grep -q "Device Owner"; then
   adb -s "$SERIAL" shell dumpsys device_policy 2>/dev/null | grep -A 2 -E "Device Owner|Admin" | head -n 6 || true
 else

@@ -219,6 +219,7 @@ public final class UsageTracker {
         safe.add("com.android.incallui");
         safe.add("com.android.server.telecom");
         safe.add("com.android.dialer");
+        safe.add("com.huawei.hwvoipservice");
         safe.addAll(getEnabledInputMethodPackages(ctx));
         return safe;
     }
@@ -233,10 +234,7 @@ public final class UsageTracker {
     }
 
     public static boolean isPhoneCallPackage(String pkg) {
-        return pkg != null && (pkg.contains("incallui")
-                || pkg.contains("telecom")
-                || pkg.contains("dialer")
-                || "com.android.phone".equals(pkg));
+        return CallStateTracker.isAllowedGsmCallPackage(pkg);
     }
 
     public static boolean isSafeUtilitySystemPackage(Context ctx, String pkg) {

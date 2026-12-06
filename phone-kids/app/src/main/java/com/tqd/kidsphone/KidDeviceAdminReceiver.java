@@ -154,20 +154,26 @@ public final class KidDeviceAdminReceiver extends DeviceAdminReceiver {
         Set<String> out = new LinkedHashSet<>();
         out.add(ctx.getPackageName());
 
-        // Allow emergency/parent phone call handling
+        // Allow emergency/parent phone call handling (NEVER add com.android.contacts)
         out.add("com.android.phone");
         out.add("com.android.incallui");
         out.add("com.android.server.telecom");
+        out.add("com.huawei.hwvoipservice");
         out.add("com.android.dialer");
         out.add("com.google.android.dialer");
         out.add("com.samsung.android.dialer");
         out.add("com.samsung.android.incallui");
+        if (store != null && store.isAllowZaloCalls()) {
+            out.add(CallStateTracker.ZALO_PACKAGE);
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 TelecomManager tm = (TelecomManager) ctx.getSystemService(Context.TELECOM_SERVICE);
                 if (tm != null) {
                     String defDialer = tm.getDefaultDialerPackage();
-                    if (defDialer != null && !defDialer.isEmpty()) out.add(defDialer);
+                    if (defDialer != null && !defDialer.isEmpty() && !"com.android.contacts".equals(defDialer)) {
+                        out.add(defDialer);
+                    }
                 }
             }
         } catch (Throwable ignored) {}
